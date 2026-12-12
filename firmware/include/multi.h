@@ -37,6 +37,7 @@ uint8_t multiLeaderSlot();
 uint8_t multiLeaderCount();
 bool    multiMemberOnline(uint32_t chipId);
 void    multiLeaderSetState(const MultiState& st, bool immediate);
+void    multiFlushLeader();
 int     multiPopRemoteTouch();
 
 // Follower side
