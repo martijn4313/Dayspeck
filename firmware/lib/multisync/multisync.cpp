@@ -145,12 +145,33 @@ bool multiDecodeBeacon(const uint8_t* buf, size_t len, MultiBeacon& out) {
     return true;
 }
 
+static bool prepareSignedPacket(uint8_t* out, size_t outCap, size_t wireLen,
+                                uint8_t type, uint32_t senderId, uint32_t seq) {
+    if (!out || outCap < wireLen) return false;
+    memset(out, 0, wireLen);
+    writeHeader(out, type, senderId, seq);
+    return true;
+}
+
+static bool finishSignedPacket(uint8_t* out, size_t wireLen, const char* key,
+                               MultiSha256Fn sha256, size_t& outLen) {
+    if (!computeAuthTag(key, out, wireLen - 8, sha256, out + wireLen - 8)) return false;
+    outLen = wireLen;
+    return true;
+}
+
+static bool decodeSignedHeader(const uint8_t* buf, size_t len, size_t expectedLen,
+                               uint8_t expectedType, const char* key, MultiSha256Fn sha256,
+                               uint32_t& senderId, uint32_t& seq) {
+    if (len != expectedLen) return false;
+    if (!readHeader(buf, len, expectedType, senderId, seq)) return false;
+    return verifyAuthTag(key, buf, len, sha256);
+}
+
 bool multiEncodeState(const MultiState& s, const char* key, MultiSha256Fn sha256,
                       uint8_t* out, size_t outCap, size_t& outLen) {
-    if (!out || outCap < MULTI_STATE_WIRE_LEN) return false;
     if (s.weatherCount > MULTI_MAX_DEVICES) return false;
-    memset(out, 0, MULTI_STATE_WIRE_LEN);
-    writeHeader(out, MULTI_PKT_STATE, s.senderId, s.seq);
+    if (!prepareSignedPacket(out, outCap, MULTI_STATE_WIRE_LEN, MULTI_PKT_STATE, s.senderId, s.seq)) return false;
     out[12] = s.slot;
     out[13] = s.count;
     out[14] = (uint8_t)((s.mode & 0x0F) | ((s.weatherCount & 0x0F) << 4));
@@ -175,19 +196,15 @@ bool multiEncodeState(const MultiState& s, const char* key, MultiSha256Fn sha256
         dst[6] = hc;
         memcpy(dst + 7, w.hours, hc);
     }
-    if (!computeAuthTag(key, out, MULTI_STATE_WIRE_LEN - 8, sha256, out + MULTI_STATE_WIRE_LEN - 8)) {
-        return false;
-    }
-    outLen = MULTI_STATE_WIRE_LEN;
-    return true;
+    return finishSignedPacket(out, MULTI_STATE_WIRE_LEN, key, sha256, outLen);
 }
 
 bool multiDecodeState(const uint8_t* buf, size_t len, const char* key, MultiSha256Fn sha256,
                       MultiState& out) {
-    if (len != MULTI_STATE_WIRE_LEN) return false;
     uint32_t senderId = 0, seq = 0;
-    if (!readHeader(buf, len, MULTI_PKT_STATE, senderId, seq)) return false;
-    if (!verifyAuthTag(key, buf, len, sha256)) return false;
+    if (!decodeSignedHeader(buf, len, MULTI_STATE_WIRE_LEN, MULTI_PKT_STATE, key, sha256, senderId, seq)) {
+        return false;
+    }
     uint8_t mode = buf[14] & 0x0F;
     uint8_t weatherCount = (buf[14] >> 4) & 0x0F;
     if (mode > MULTI_MODE_BOTH || weatherCount > MULTI_MAX_DEVICES) return false;
@@ -223,24 +240,20 @@ bool multiDecodeState(const uint8_t* buf, size_t len, const char* key, MultiSha2
 
 bool multiEncodeIdentify(const MultiIdentify& id, const char* key, MultiSha256Fn sha256,
                          uint8_t* out, size_t outCap, size_t& outLen) {
-    if (!out || outCap < MULTI_IDENTIFY_WIRE_LEN) return false;
-    memset(out, 0, MULTI_IDENTIFY_WIRE_LEN);
-    writeHeader(out, MULTI_PKT_IDENTIFY, id.senderId, id.seq);
-    out[12] = id.durationSec;
-    out[13] = id.slotNumber;
-    if (!computeAuthTag(key, out, MULTI_IDENTIFY_WIRE_LEN - 8, sha256, out + MULTI_IDENTIFY_WIRE_LEN - 8)) {
+    if (!prepareSignedPacket(out, outCap, MULTI_IDENTIFY_WIRE_LEN, MULTI_PKT_IDENTIFY, id.senderId, id.seq)) {
         return false;
     }
-    outLen = MULTI_IDENTIFY_WIRE_LEN;
-    return true;
+    out[12] = id.durationSec;
+    out[13] = id.slotNumber;
+    return finishSignedPacket(out, MULTI_IDENTIFY_WIRE_LEN, key, sha256, outLen);
 }
 
 bool multiDecodeIdentify(const uint8_t* buf, size_t len, const char* key, MultiSha256Fn sha256,
                          MultiIdentify& out) {
-    if (len != MULTI_IDENTIFY_WIRE_LEN) return false;
     uint32_t senderId = 0, seq = 0;
-    if (!readHeader(buf, len, MULTI_PKT_IDENTIFY, senderId, seq)) return false;
-    if (!verifyAuthTag(key, buf, len, sha256)) return false;
+    if (!decodeSignedHeader(buf, len, MULTI_IDENTIFY_WIRE_LEN, MULTI_PKT_IDENTIFY, key, sha256, senderId, seq)) {
+        return false;
+    }
     out.senderId = senderId;
     out.seq = seq;
     out.durationSec = buf[12];
@@ -250,24 +263,18 @@ bool multiDecodeIdentify(const uint8_t* buf, size_t len, const char* key, MultiS
 
 bool multiEncodeInput(const MultiInput& in, const char* key, MultiSha256Fn sha256,
                       uint8_t* out, size_t outCap, size_t& outLen) {
-    if (!out || outCap < MULTI_INPUT_WIRE_LEN) return false;
     if (in.event != MULTI_INPUT_TAP && in.event != MULTI_INPUT_HOLD) return false;
-    memset(out, 0, MULTI_INPUT_WIRE_LEN);
-    writeHeader(out, MULTI_PKT_INPUT, in.senderId, in.seq);
+    if (!prepareSignedPacket(out, outCap, MULTI_INPUT_WIRE_LEN, MULTI_PKT_INPUT, in.senderId, in.seq)) return false;
     out[12] = in.event;
-    if (!computeAuthTag(key, out, MULTI_INPUT_WIRE_LEN - 8, sha256, out + MULTI_INPUT_WIRE_LEN - 8)) {
-        return false;
-    }
-    outLen = MULTI_INPUT_WIRE_LEN;
-    return true;
+    return finishSignedPacket(out, MULTI_INPUT_WIRE_LEN, key, sha256, outLen);
 }
 
 bool multiDecodeInput(const uint8_t* buf, size_t len, const char* key, MultiSha256Fn sha256,
                       MultiInput& out) {
-    if (len != MULTI_INPUT_WIRE_LEN) return false;
     uint32_t senderId = 0, seq = 0;
-    if (!readHeader(buf, len, MULTI_PKT_INPUT, senderId, seq)) return false;
-    if (!verifyAuthTag(key, buf, len, sha256)) return false;
+    if (!decodeSignedHeader(buf, len, MULTI_INPUT_WIRE_LEN, MULTI_PKT_INPUT, key, sha256, senderId, seq)) {
+        return false;
+    }
     if (buf[12] != MULTI_INPUT_TAP && buf[12] != MULTI_INPUT_HOLD) return false;
     out.senderId = senderId;
     out.seq = seq;

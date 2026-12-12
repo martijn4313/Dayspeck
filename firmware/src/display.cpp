@@ -1924,9 +1924,14 @@ void renderClockView(Adafruit_SSD1306 &display, bool timeValid, int hour, int mi
 }
 
 // Bold 7-segment rounded-block digit for spanned multi-device clocks
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
 static void drawBigDigit(Adafruit_SSD1306 &d, int x, int y, int w, int h, int thick, int digit) {
     if (digit < 0 || digit > 9) return;
     static const uint8_t SEG[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+    static const uint8_t HM[3] = { 0x01, 0x40, 0x08 };
+    static const uint8_t VM[4] = { 0x20, 0x02, 0x10, 0x04 };
     uint8_t mask = SEG[digit];
     int r = thick / 3;
     if (r < 1) r = 1;
@@ -1934,13 +1939,25 @@ static void drawBigDigit(Adafruit_SSD1306 &d, int x, int y, int w, int h, int th
     int topH = midY + thick - y - 2;
     int botY = midY + 1;
     int botH = y + h - 1 - botY;
-    if (mask & 0x01) d.fillRoundRect(x + 1, y, w - 2, thick, r, SSD1306_WHITE);              // a
-    if (mask & 0x40) d.fillRoundRect(x + 1, midY, w - 2, thick, r, SSD1306_WHITE);           // g
-    if (mask & 0x08) d.fillRoundRect(x + 1, y + h - thick, w - 2, thick, r, SSD1306_WHITE);  // d
-    if (mask & 0x20) d.fillRoundRect(x, y + 1, thick, topH, r, SSD1306_WHITE);               // f
-    if (mask & 0x02) d.fillRoundRect(x + w - thick, y + 1, thick, topH, r, SSD1306_WHITE);   // b
-    if (mask & 0x10) d.fillRoundRect(x, botY, thick, botH, r, SSD1306_WHITE);                // e
-    if (mask & 0x04) d.fillRoundRect(x + w - thick, botY, thick, botH, r, SSD1306_WHITE);    // c
+    for (uint8_t i = 0; i < 3; i++) {
+        if (mask & HM[i]) {
+            int hy = i == 0 ? y : (i == 1 ? midY : y + h - thick);
+            d.fillRoundRect(x + 1, hy, w - 2, thick, r, SSD1306_WHITE);
+        }
+    }
+    for (uint8_t i = 0; i < 4; i++) {
+        if (mask & VM[i]) {
+            int vx = (i & 1) ? (x + w - thick) : x;
+            int vy = i < 2 ? (y + 1) : botY;
+            int vh = i < 2 ? topH : botH;
+            d.fillRoundRect(vx, vy, thick, vh, r, SSD1306_WHITE);
+        }
+    }
+}
+
+static void drawBigPair(Adafruit_SSD1306 &d, int x, int y, int w, int h, int thick, int val) {
+    drawBigDigit(d, x, y, w, h, thick, val / 10);
+    drawBigDigit(d, x + w + 8, y, w, h, thick, val % 10);
 }
 
 static void drawColonDots(Adafruit_SSD1306 &d, int cx, int y1, int y2, int r) {
@@ -1976,26 +1993,22 @@ void renderSpanClockTile(Adafruit_SSD1306 &d, uint8_t slot, uint8_t count, bool 
 
     switch (kind) {
     case SPAN_TILE_HH_DATE:
-        drawBigDigit(d, 10, 2, 46, 42, 7, hh / 10);
-        drawBigDigit(d, 64, 2, 46, 42, 7, hh % 10);
+        drawBigPair(d, 10, 2, 46, 42, 7, hh);
         if (colon) drawColonDots(d, 121, 15, 31, 3);
         snprintf(buf, sizeof(buf), "%s %d", DAYS[wd], day);
         printAlignedText(d, 64, 50, 2, buf);
         break;
     case SPAN_TILE_MM_DATE:
-        drawBigDigit(d, 14, 2, 46, 42, 7, mm / 10);
-        drawBigDigit(d, 68, 2, 46, 42, 7, mm % 10);
+        drawBigPair(d, 14, 2, 46, 42, 7, mm);
         snprintf(buf, sizeof(buf), "%s %d", MONTHS[mo], year);
         printAlignedText(d, 64, 50, 2, buf);
         break;
     case SPAN_TILE_HH:
-        drawBigDigit(d, 14, 4, 46, 56, 8, hh / 10);
-        drawBigDigit(d, 68, 4, 46, 56, 8, hh % 10);
+        drawBigPair(d, 14, 4, 46, 56, 8, hh);
         break;
     case SPAN_TILE_MM_COLON:
         if (colon) drawColonDots(d, 6, 20, 44, 3);
-        drawBigDigit(d, 18, 4, 46, 56, 8, mm / 10);
-        drawBigDigit(d, 72, 4, 46, 56, 8, mm % 10);
+        drawBigPair(d, 18, 4, 46, 56, 8, mm);
         break;
     case SPAN_TILE_DATE:
         printAlignedText(d, 64, 4, 2, DAYS[wd]);

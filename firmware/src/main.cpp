@@ -144,12 +144,9 @@ void loadConfig() {
         return;
     }
 
-    String raw = file.readString();
-    file.close();
-
     JsonDocument doc;
-    DeserializationError error = parseJsonText(doc, raw);
-    raw = String();
+    DeserializationError error = parseJsonStream(doc, file);
+    file.close();
     if (error) {
         char buf[64];
         snprintf(buf, sizeof(buf), "config.json invalid (%s), using defaults", error.c_str());
@@ -1555,7 +1552,7 @@ void onWifiConnected() {
     state.forceSetupAp = false;
     state.apStartFailed = false;
     WiFi.setAutoReconnect(true);
-    Serial.printf("WiFi connected, IP %s\n", WiFi.localIP().toString().c_str());
+    Serial.printf_P(PSTR("WiFi connected, IP %s\n"), WiFi.localIP().toString().c_str());
 
     // Network time (needed for sunrise/sunset and ride windows); runs in the background
     if (!state.ntpStarted) {
@@ -1621,7 +1618,7 @@ void manageWifi() {
         state.staAttempt = WifiAttempt::User;
         state.staRetryStartMs = now;
         state.displayDirty = true;
-        Serial.println("WiFi: trying submitted settings");
+        Serial.println(F("WiFi: trying submitted settings"));
     }
     bool connected = (WiFi.status() == WL_CONNECTED);
 
@@ -1670,19 +1667,19 @@ void manageWifi() {
         state.apModeStarted = apOk;
         state.displayDirty = true;
         if (apOk) {
-            Serial.printf("Setup AP ready, IP %s\n", WiFi.softAPIP().toString().c_str());
+            Serial.printf_P(PSTR("Setup AP ready, IP %s\n"), WiFi.softAPIP().toString().c_str());
             // Start the listener on an active interface. begin() also retries a silent initial
             // listener failure when the radio was off during setup().
             restartWebServer();
         }
-        else Serial.printf("Setup AP failed (mode %d, AP %d); retrying\n", modeOk, apOk);
+        else Serial.printf_P(PSTR("Setup AP failed (mode %d, AP %d); retrying\n"), modeOk, apOk);
     }
 
     static int lastApClients = -1;
     int apClients = state.apModeStarted ? (int)WiFi.softAPgetStationNum() : -1;
     if (apClients != lastApClients) {
         lastApClients = apClients;
-        if (apClients >= 0) Serial.printf("Setup AP: %d connected client(s)\n", apClients);
+        if (apClients >= 0) Serial.printf_P(PSTR("Setup AP: %d connected client(s)\n"), apClients);
     }
 
     if (state.staAttempt != WifiAttempt::Idle) {
@@ -1690,7 +1687,7 @@ void manageWifi() {
         unsigned long window = state.staAttempt == WifiAttempt::User ? WIFI_USER_ATTEMPT_MS : WIFI_STA_RETRY_WINDOW_MS;
         if (wifiStopAttempt(state.staAttempt, apClient, now, state.staRetryStartMs, window)) {
             bool userAttempt = state.staAttempt == WifiAttempt::User;
-            Serial.printf("WiFi attempt ended, status %d\n", (int)WiFi.status());
+            Serial.printf_P(PSTR("WiFi attempt ended, status %d\n"), (int)WiFi.status());
             WiFi.disconnect();
             state.staAttempt = WifiAttempt::Idle;
             state.lastStaRetryMs = now;
@@ -1803,10 +1800,10 @@ static void mountFilesystem() {
  */
 void setup() {
     Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);
-    Serial.println("\nDayspeck starting");
+    Serial.println(F("\nDayspeck starting"));
     mountFilesystem();
     logMessage(("Boot: " + ESP.getResetReason()).c_str());
-    Serial.printf("Reset: %s\n", ESP.getResetReason().c_str());
+    Serial.printf_P(PSTR("Reset: %s\n"), ESP.getResetReason().c_str());
     loadConfig();
 
     // Initialize I2C with ESP01 pins; fast mode so a frame flush fits the animation budget

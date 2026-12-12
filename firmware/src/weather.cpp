@@ -8,6 +8,7 @@
 #include <WiFiClient.h>
 #include <ESP8266HTTPClient.h>
 #include <ArduinoJson.h>
+#include "json_io.h"
 
 #define FORECAST_DAYS        7
 #define FORECAST_HOURS       (FORECAST_DAYS * 24)
@@ -278,7 +279,7 @@ unsigned long fetchWeather(float lat, float lon) {
         filter["hourly"]["weather_code"][0] = true;   // the kids screens' pictures
 
         JsonDocument doc;
-        DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+        DeserializationError error = parseJsonStream(doc, http.getStream(), &filter);
         if (error) {
             char buf[96];
             snprintf(buf, sizeof(buf), "Weather API: JSON error %s", error.c_str());

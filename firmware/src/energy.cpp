@@ -9,6 +9,7 @@
 #include <WiFiClient.h>
 #include <ESP8266HTTPClient.h>
 #include <ArduinoJson.h>
+#include "json_io.h"
 #include <limits.h>
 
 #define ENERGY_MIN_FREE_HEAP 12000   // the document is small, but leave the web server room
@@ -55,7 +56,7 @@ bool energyFetchIfDue(bool showing) {
     if (code == HTTP_CODE_OK) {
         JsonDocument filter, doc;
         energyFilter(filter);
-        DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+        DeserializationError error = parseJsonStream(doc, http.getStream(), &filter);
         EnergyData fresh;
         if (error) {
             char what[40];
