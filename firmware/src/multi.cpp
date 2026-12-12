@@ -17,6 +17,7 @@ uint8_t     multiMemberCount = 0;
 
 static WiFiUDP udp;
 static bool udpRunning = false;
+static uint8_t udpSendFailures = 0;
 static MultiPeerTable peerTable;
 static uint32_t txSeq = 1;
 
@@ -27,6 +28,8 @@ static bool       leaderStateDirty = false;
 static bool       leaderRepeatPending = false;
 static unsigned long leaderLastSendMs = 0;
 static unsigned long leaderStateSetMs = 0;
+static uint8_t    memberLastIp[MULTI_MAX_DEVICES][4] = {};
+static bool       memberHasIp[MULTI_MAX_DEVICES] = {};
 static uint32_t   memberInputSeq[MULTI_MAX_DEVICES] = {};
 static bool       memberHasInputSeq[MULTI_MAX_DEVICES] = {};
 static int        pendingRemoteTouch = TOUCH_NONE;
@@ -38,6 +41,7 @@ static unsigned long followerLastRxMs = 0;
 static uint32_t      followerLastSeq = 0;
 static bool          followerHasSeq = false;
 static uint8_t       followerLeaderIp[4] = {};
+static bool          followerHasLeaderIp = false;
 static char          followerLeaderName[HOSTNAME_MAX_LEN + 1] = "";
 
 // Beacon & prune timers
@@ -114,10 +118,42 @@ void multiInit() {
     txSeq = (ESP.random() ^ micros()) | 1u;
 }
 
+static void updateWifiSleep() {
+    if (WiFi.status() == WL_CONNECTED) {
+        WiFi.setSleepMode(multiRole != MULTI_ROLE_OFF ? WIFI_NONE_SLEEP : WIFI_MODEM_SLEEP);
+    }
+}
+
+static void cacheMemberIp(uint32_t id, const uint8_t ip[4]) {
+    if (id == 0) return;
+    for (uint8_t i = 0; i < multiMemberCount && i < MULTI_MAX_DEVICES; i++) {
+        if (multiMembers[i].id == id) {
+            memcpy(memberLastIp[i], ip, 4);
+            memberHasIp[i] = true;
+        }
+    }
+}
+
 void multiStop() {
     if (udpRunning) {
         udp.stop();
         udpRunning = false;
+    }
+    udpSendFailures = 0;
+}
+
+static void sendUdpPacket(IPAddress dst, const uint8_t* data, size_t len) {
+    if (!udpRunning) return;
+    bool ok = udp.beginPacket(dst, MULTI_UDP_PORT) != 0 &&
+              udp.write(data, len) == len &&
+              udp.endPacket() != 0;
+    if (ok) {
+        udpSendFailures = 0;
+    } else if (++udpSendFailures >= 5) {
+        udpSendFailures = 0;
+        multiStop();
+        udpRunning = udp.begin(MULTI_UDP_PORT) != 0;
+        logMessage("Multi: UDP socket restarted");
     }
 }
 
@@ -131,12 +167,14 @@ void multiOnWifiChanged(bool connected) {
         lastBeaconMs = millis() - MULTI_BEACON_MS;   // send an immediate discovery beacon
         lastPruneMs = millis();
     }
+    updateWifiSleep();
 }
 
 void multiNotifyConfigChanged() {
     if (multiRole != MULTI_ROLE_FOLLOWER) {
         followerHaveState = false;
         followerHasSeq = false;
+        followerHasLeaderIp = false;
         followerLeaderName[0] = '\0';
     }
     if (multiRole != MULTI_ROLE_LEADER) {
@@ -146,8 +184,17 @@ void multiNotifyConfigChanged() {
     } else {
         leaderStateDirty = true;
     }
+    memset(memberHasIp, 0, sizeof(memberHasIp));
+    for (uint8_t i = 0; i < multiMemberCount && i < MULTI_MAX_DEVICES; i++) {
+        const MultiPeer* p = multiPeerFind(peerTable, multiMembers[i].id);
+        if (p) {
+            memcpy(memberLastIp[i], p->ip, 4);
+            memberHasIp[i] = true;
+        }
+    }
     memset(memberHasInputSeq, 0, sizeof(memberHasInputSeq));
     lastBeaconMs = millis() - MULTI_BEACON_MS;
+    updateWifiSleep();
 }
 
 static void sendBeacon(bool wifiConnected, bool weatherValid) {
@@ -172,9 +219,28 @@ static void sendBeacon(bool wifiConnected, bool weatherValid) {
     uint32_t ip = (uint32_t)WiFi.localIP();
     uint32_t mask = (uint32_t)WiFi.subnetMask();
     IPAddress bcast = mask != 0 ? IPAddress(ip | ~mask) : IPAddress(255, 255, 255, 255);
-    udp.beginPacket(bcast, MULTI_UDP_PORT);
-    udp.write(wire, len);
-    udp.endPacket();
+    sendUdpPacket(bcast, wire, len);
+
+    if (multiRole == MULTI_ROLE_FOLLOWER) {
+        const uint8_t* leaderIp = followerHasLeaderIp ? followerLeaderIp : nullptr;
+        if (!leaderIp) {
+            const uint8_t* fallbackIp = nullptr;
+            bool keyOk = multiKeyValid(multiKey.c_str());
+            for (int i = 0; i < MULTI_MAX_PEERS; i++) {
+                const MultiPeer& p = peerTable.entries[i];
+                if (!p.used || p.chipId == b.senderId || p.role != MULTI_ROLE_LEADER) continue;
+                if (!keyOk || ((p.flags & MULTI_BEACON_HAS_KEY) != 0 && memcmp(p.groupTag, b.groupTag, 4) == 0)) {
+                    leaderIp = p.ip;
+                    break;
+                }
+                if (!fallbackIp) fallbackIp = p.ip;
+            }
+            if (!leaderIp) leaderIp = fallbackIp;
+        }
+        if (leaderIp) {
+            sendUdpPacket(IPAddress(leaderIp[0], leaderIp[1], leaderIp[2], leaderIp[3]), wire, len);
+        }
+    }
 }
 
 static void sendStateToFollowers() {
@@ -203,14 +269,13 @@ static void sendStateToFollowers() {
         uint32_t id = multiMembers[i].id;
         if (id == 0 || id == self) continue;
         const MultiPeer* p = multiPeerFind(peerTable, id);
-        if (!p) continue;
+        const uint8_t* dstIp = p ? p->ip : (memberHasIp[i] ? memberLastIp[i] : nullptr);
+        if (!dstIp) continue;
         pkt.slot = i;
         pkt.seq = ++txSeq;
         size_t len = 0;
         if (!multiEncodeState(pkt, multiKey.c_str(), multiSha256, wire, sizeof(wire), len)) continue;
-        udp.beginPacket(IPAddress(p->ip[0], p->ip[1], p->ip[2], p->ip[3]), MULTI_UDP_PORT);
-        udp.write(wire, len);
-        udp.endPacket();
+        sendUdpPacket(IPAddress(dstIp[0], dstIp[1], dstIp[2], dstIp[3]), wire, len);
     }
 }
 
@@ -234,7 +299,9 @@ static bool handleIncomingPacket() {
     if (ptype == MULTI_PKT_BEACON) {
         MultiBeacon b;
         if (!multiDecodeBeacon(buf, (size_t)n, b) || b.senderId == self) return true;
-        multiPeerUpsert(peerTable, b, ip, millis());
+        if (multiPeerUpsert(peerTable, b, ip, millis())) {
+            cacheMemberIp(b.senderId, ip);
+        }
         if (followerHaveState && b.senderId == followerState.senderId && b.name[0]) {
             snprintf(followerLeaderName, sizeof(followerLeaderName), "%s", b.name);
         }
@@ -250,6 +317,7 @@ static bool handleIncomingPacket() {
             !multiSeqFresh(followerLastSeq, followerHasSeq, s.seq)) {
             return true;
         }
+        bool wasSynced = multiFollowerSynced();
         bool changed = !followerHaveState ||
                        s.mode != followerState.mode ||
                        s.slot != followerState.slot ||
@@ -265,9 +333,14 @@ static bool handleIncomingPacket() {
         followerLastSeq = s.seq;
         followerHasSeq = true;
         memcpy(followerLeaderIp, ip, 4);
+        followerHasLeaderIp = true;
         const MultiPeer* p = multiPeerFind(peerTable, s.senderId);
         if (p && p->name[0]) snprintf(followerLeaderName, sizeof(followerLeaderName), "%s", p->name);
         else snprintf(followerLeaderName, sizeof(followerLeaderName), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+        if (!wasSynced) {
+            logMessage((String("Multi: synced with ") + followerLeaderName).c_str());
+            lastBeaconMs = millis() - MULTI_BEACON_MS;
+        }
         if (changed) state.displayDirty = true;
     } else if (ptype == MULTI_PKT_IDENTIFY && multiRole != MULTI_ROLE_OFF) {
         MultiIdentify id;
@@ -284,6 +357,14 @@ static bool handleIncomingPacket() {
         if (!multiSeqFresh(memberInputSeq[idx], memberHasInputSeq[idx], in.seq)) return true;
         memberInputSeq[idx] = in.seq;
         memberHasInputSeq[idx] = true;
+        cacheMemberIp(in.senderId, ip);
+        for (int i = 0; i < MULTI_MAX_PEERS; i++) {
+            if (peerTable.entries[i].used && peerTable.entries[i].chipId == in.senderId) {
+                memcpy(peerTable.entries[i].ip, ip, 4);
+                peerTable.entries[i].lastSeenMs = millis();
+                break;
+            }
+        }
         pendingRemoteTouch = (in.event == MULTI_INPUT_HOLD) ? TOUCH_LONG : TOUCH_SHORT;
     }
     return true;
@@ -299,7 +380,7 @@ void multiLoop(bool wifiConnected, bool weatherValid) {
     }
     if (!udpRunning) multiOnWifiChanged(true);
 
-    for (int i = 0; i < 8 && udpRunning; i++) {
+    for (int i = 0; i < 16 && udpRunning; i++) {
         if (!handleIncomingPacket()) break;
     }
 
@@ -366,6 +447,13 @@ void multiLeaderSetState(const MultiState& st, bool immediate) {
     }
 }
 
+void multiFlushLeader() {
+    if (!udpRunning || multiRole != MULTI_ROLE_LEADER || !leaderStateReady) return;
+    sendStateToFollowers();
+    leaderLastSendMs = millis();
+    leaderStateDirty = false;
+}
+
 int multiPopRemoteTouch() {
     int ev = pendingRemoteTouch;
     pendingRemoteTouch = TOUCH_NONE;
@@ -406,9 +494,7 @@ void multiSendInput(uint8_t event) {
     if (!multiEncodeInput(in, multiKey.c_str(), multiSha256, wire, sizeof(wire), len)) return;
     IPAddress dst(followerLeaderIp[0], followerLeaderIp[1], followerLeaderIp[2], followerLeaderIp[3]);
     for (int r = 0; r < 2; r++) {
-        udp.beginPacket(dst, MULTI_UDP_PORT);
-        udp.write(wire, len);
-        udp.endPacket();
+        sendUdpPacket(dst, wire, len);
     }
 }
 
@@ -426,9 +512,7 @@ bool multiTriggerIdentify(uint32_t targetId, uint8_t slotNum) {
     if (!multiEncodeIdentify(id, multiKey.c_str(), multiSha256, wire, sizeof(wire), len)) return false;
     IPAddress dst(p->ip[0], p->ip[1], p->ip[2], p->ip[3]);
     for (int r = 0; r < 2; r++) {
-        udp.beginPacket(dst, MULTI_UDP_PORT);
-        udp.write(wire, len);
-        udp.endPacket();
+        sendUdpPacket(dst, wire, len);
     }
     return true;
 }

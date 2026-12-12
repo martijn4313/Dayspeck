@@ -1718,10 +1718,14 @@ void handleWeatherFetch() {
 
     if (!state.fetchNow && !intervalPassed(state.lastFetchMs, state.nextFetchIntervalMs)) return;
 
-    // The fetch blocks for up to a few seconds: show a dot in the corner while it runs
+    // The fetch blocks for up to a few seconds: show a dot in the corner and refresh followers first
     if (state.weatherValid) {
         display.fillRect(124, 60, 3, 3, SSD1306_WHITE);
         showFrame(display);
+    }
+    if (multiRole == MULTI_ROLE_LEADER) {
+        syncLeaderState(false);
+        multiFlushLeader();
     }
 
     unsigned long serverInterval = fetchWeather(configLat, configLon);
@@ -1757,6 +1761,10 @@ void handleWeatherFetch() {
     state.displayDirty = true;
     updateDayNight();   // sunrise/sunset may have changed
     if (serverInterval > 0) invalidateSpanWeather();
+    if (multiRole == MULTI_ROLE_LEADER) {
+        syncLeaderState(true);
+        multiFlushLeader();
+    }
 }
 
 
@@ -1929,6 +1937,7 @@ void loop() {
 
     bool followerSynced = multiFollowerSynced();
     if (wasFollowerSynced && !followerSynced) {
+        logMessage("Multi: lost sync with leader");
         state.displayDirty = true;
         if (!state.weatherValid) state.fetchNow = true;
     }
