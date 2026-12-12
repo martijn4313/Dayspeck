@@ -51,10 +51,10 @@ a new one installs fine but then misbehaves (a serial flash fixes it).
 
 To try a version before tagging it, use the test images that CI makes:
 
-- Every push to `main` builds `dayspeck.bin.gz`, signed with the same
+- Every push to `main` builds `dayspeck.bin.gz` and `dayspeck-bridge.bin.gz`, signed with the same
   `OTA_SIGNING_KEY` secret as a release. For any other branch, open *Actions → CI → Run workflow* on
   GitHub and pick the branch.
-- Open the finished run and download the **ota-test-images** artifact (a zip, kept for 90 days, needs a
+- Open the finished run and download the **ota-test-images** artifact (a zip, kept for 7 days, needs a
   GitHub login). `BUILD.txt` in it names the version and commit.
 - Install the image that matches your device with [*Manual upload*](#manual-upload).
 
@@ -69,3 +69,17 @@ release. To upload your own build, sign it with your key first:
 `python tools/ota_tool.py sign --key ota_private.pem --in .pio/build/esp01_1m/firmware.bin --out fw.bin.gz`.
 A build without a key accepts unsigned images; upload a compressed one
 (`gzip -9 -k .pio/build/esp01_1m/firmware.bin`), as an uncompressed image does not fit.
+
+### Older devices reporting `ERROR[4]: Not Enough Space`
+
+Devices running an older 64 KB-filesystem build from before the gzipped web UI leave ~389 KB free
+for an update, which is too tight for `dayspeck.bin.gz` in a single step. Upgrade them over the air
+in two steps using the small signed **OTA bridge** (`dayspeck-bridge.bin.gz`, from the release or
+**ota-test-images** artifact):
+
+1. In the device's web UI under *Firmware Update → Manual firmware upload*, upload
+   `dayspeck-bridge.bin.gz`. The device restarts into a minimal upload page while keeping your
+   saved Wi-Fi credentials, password, hostname, location, and settings untouched (or falls back to
+   the `Dayspeck` setup access point if Wi-Fi is unreachable).
+2. Reload the device web page (`http://<device>.local` or its IP shown on the OLED) and upload
+   `dayspeck.bin.gz`. The device restarts into the full firmware with all settings intact.
