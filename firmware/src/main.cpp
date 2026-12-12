@@ -79,11 +79,14 @@ String weatherModel = DEFAULT_WEATHER_MODEL;
 String weatherUnits = DEFAULT_WEATHER_UNITS;
 bool weatherDebug = DEFAULT_WEATHER_DEBUG;
 
-#define WIFI_AP_DELAY_FIRST_MS    30000UL    // no network saved yet: start the setup AP after 30 s
+#define WIFI_AP_DELAY_FIRST_MS    0UL        // no network saved: setup immediately
 #define WIFI_AP_DELAY_SAVED_MS    90000UL    // a saved network at power-on: give it 90 s
 #define WIFI_AP_DELAY_OUTAGE_MS   300000UL   // lost a working connection: AP only after 5 min
 #define WIFI_STA_RETRY_INTERVAL_MS 30000UL   // AP up: retry the saved network this often (if nobody is connected to the AP)
 #define WIFI_STA_RETRY_WINDOW_MS   15000UL   // ...for this long
+#define WIFI_USER_ATTEMPT_MS       30000UL
+#define WIFI_CHANGE_RESPONSE_MS    1000UL
+#define WIFI_AP_RETRY_MS           10000UL
 #define AP_SSID                   "Dayspeck"
 #define MIN_VALID_EPOCH           1600000000L // anything earlier means NTP has not synced
 
@@ -717,7 +720,8 @@ static void syncLeaderState(bool immediate) {
     memset(&st, 0, sizeof(st));
 
     int scr = currentScreen();
-    bool blockingView = bootInfoVisible || (!demo.active && !state.wifiConnected && state.apModeStarted && !state.weatherValid);
+    bool blockingView = bootInfoVisible || (!demo.active && !state.wifiConnected &&
+        (state.staAttempt == WifiAttempt::User || state.apModeStarted || state.apStartFailed));
     st.mode = blockingView ? MULTI_MODE_NONE : activeSpanMode(scr);
 
     bool tv = (state.timeSynced && timezoneKnown()) || demo.active;
@@ -888,8 +892,8 @@ void getInitStatus(const char* &line1, const char* &line2) {
             line1 = "AP Mode";
             line2 = "192.168.4.1";
         } else {
-            line1 = "Connecting";
-            line2 = "WiFi...";
+            line1 = state.apStartFailed ? "Setup failed" : "Connecting";
+            line2 = state.apStartFailed ? "Retrying..." : "WiFi...";
         }
     } else if (!state.weatherValid) {
         line1 = "Fetching";
@@ -1368,8 +1372,13 @@ void render() {
         }
         showFrame(display);
         return;
-    } else if (!demo.active && !state.wifiConnected && state.apModeStarted && !state.weatherValid) {
-        renderApInfoView(display, AP_SSID, effectivePassword().c_str(), "192.168.4.1");
+    } else if (!demo.active && !state.wifiConnected && state.staAttempt == WifiAttempt::User) {
+        renderLoadingView(display, "Connecting", "Please wait...", millis(), deviceAddress().c_str());
+    } else if (!demo.active && !state.wifiConnected && state.apModeStarted) {
+        String ip = WiFi.softAPIP().toString();
+        renderApInfoView(display, AP_SSID, effectivePassword().c_str(), ip.c_str());
+    } else if (!demo.active && !state.wifiConnected && state.apStartFailed) {
+        renderLoadingView(display, "Setup failed", "Retrying...", millis(), deviceAddress().c_str());
     } else if (screen == SCREEN_CLOCK || (screen == SCREEN_SPAN_CLOCK && (state.timeSynced && timezoneKnown()))) {
         if (screen == SCREEN_SPAN_CLOCK) renderSpanClock();
         else renderClock();
@@ -1540,10 +1549,13 @@ void onWifiConnected() {
     if (state.apModeStarted) {
         WiFi.softAPdisconnect(true);
         WiFi.mode(WIFI_STA);
-        WiFi.setAutoReconnect(true);
         state.apModeStarted = false;
-        state.staRetryStartMs = 0;
     }
+    state.staAttempt = WifiAttempt::Idle;
+    state.forceSetupAp = false;
+    state.apStartFailed = false;
+    WiFi.setAutoReconnect(true);
+    Serial.printf("WiFi connected, IP %s\n", WiFi.localIP().toString().c_str());
 
     // Network time (needed for sunrise/sunset and ride windows); runs in the background
     if (!state.ntpStarted) {
@@ -1597,8 +1609,21 @@ void onWifiConnected() {
  * setup AP is added alongside it (never replaces it) when there is no usable connection.
  */
 void manageWifi() {
-    bool connected = (WiFi.status() == WL_CONNECTED);
     unsigned long now = millis();
+    if (state.wifiChangePending && wifiElapsed(now, state.wifiChangeRequestedMs, WIFI_CHANGE_RESPONSE_MS)) {
+        state.wifiChangePending = false;
+        state.everConnected = false;
+        state.disconnectedSinceMs = now;
+        state.forceSetupAp = false;
+        WiFi.setAutoReconnect(false);
+        WiFi.disconnect();
+        WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
+        state.staAttempt = WifiAttempt::User;
+        state.staRetryStartMs = now;
+        state.displayDirty = true;
+        Serial.println("WiFi: trying submitted settings");
+    }
+    bool connected = (WiFi.status() == WL_CONNECTED);
 
     if (connected) {
         if (!state.wifiConnected) {
@@ -1625,34 +1650,59 @@ void manageWifi() {
 
     unsigned long delayMs = state.everConnected ? WIFI_AP_DELAY_OUTAGE_MS
                           : wifiSsid.length() > 0 ? WIFI_AP_DELAY_SAVED_MS : WIFI_AP_DELAY_FIRST_MS;
-    if (!state.apModeStarted && (now - state.disconnectedSinceMs) > delayMs) {
+    bool apDue = state.forceSetupAp || wifiElapsed(now, state.disconnectedSinceMs, delayMs);
+    bool apRetryDue = !state.apStartFailed || wifiElapsed(now, state.lastApAttemptMs, WIFI_AP_RETRY_MS);
+    if (!state.apModeStarted && state.staAttempt != WifiAttempt::User && apDue && apRetryDue) {
         char msg[80];
-        snprintf(msg, sizeof(msg), "WiFi: no connection to \"%.32s\" (status %d), setup network on",
+        snprintf(msg, sizeof(msg), "WiFi: no connection to \"%.32s\" (status %d), starting setup",
                  wifiSsid.c_str(), (int)WiFi.status());
         logMessage(msg);
-        WiFi.mode(WIFI_AP_STA);
-        WiFi.softAP(AP_SSID, effectivePassword().c_str());
         // A station endlessly searching for an absent network hops channels, which starves the
         // AP (slow pages, failing scans). Keep it idle and retry only in short windows.
         WiFi.setAutoReconnect(false);
         WiFi.disconnect();
-        state.staRetryStartMs = 0;
+        bool modeOk = WiFi.mode(wifiSsid.length() ? WIFI_AP_STA : WIFI_AP);
+        bool apOk = modeOk && WiFi.softAP(AP_SSID, effectivePassword().c_str());
+        state.lastApAttemptMs = now;
+        state.apStartFailed = !apOk;
+        state.staAttempt = WifiAttempt::Idle;
         state.lastStaRetryMs = now;
-        state.apModeStarted = true;
-        // AP IP will be 192.168.4.1
+        state.apModeStarted = apOk;
+        state.displayDirty = true;
+        if (apOk) {
+            Serial.printf("Setup AP ready, IP %s\n", WiFi.softAPIP().toString().c_str());
+            // Start the listener on an active interface. begin() also retries a silent initial
+            // listener failure when the radio was off during setup().
+            restartWebServer();
+        }
+        else Serial.printf("Setup AP failed (mode %d, AP %d); retrying\n", modeOk, apOk);
     }
 
-    if (state.apModeStarted) {
-        if (state.staRetryStartMs == 0) {
-            if ((now - state.lastStaRetryMs) > WIFI_STA_RETRY_INTERVAL_MS && WiFi.softAPgetStationNum() == 0) {
-                WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
-                state.staRetryStartMs = now ? now : now - 1;
-            }
-        } else if ((now - state.staRetryStartMs) > WIFI_STA_RETRY_WINDOW_MS ||
-                   WiFi.softAPgetStationNum() > 0) {
+    static int lastApClients = -1;
+    int apClients = state.apModeStarted ? (int)WiFi.softAPgetStationNum() : -1;
+    if (apClients != lastApClients) {
+        lastApClients = apClients;
+        if (apClients >= 0) Serial.printf("Setup AP: %d connected client(s)\n", apClients);
+    }
+
+    if (state.staAttempt != WifiAttempt::Idle) {
+        bool apClient = state.apModeStarted && WiFi.softAPgetStationNum() > 0;
+        unsigned long window = state.staAttempt == WifiAttempt::User ? WIFI_USER_ATTEMPT_MS : WIFI_STA_RETRY_WINDOW_MS;
+        if (wifiStopAttempt(state.staAttempt, apClient, now, state.staRetryStartMs, window)) {
+            bool userAttempt = state.staAttempt == WifiAttempt::User;
+            Serial.printf("WiFi attempt ended, status %d\n", (int)WiFi.status());
             WiFi.disconnect();
-            state.staRetryStartMs = 0;
+            state.staAttempt = WifiAttempt::Idle;
             state.lastStaRetryMs = now;
+            state.displayDirty = true;
+            if (userAttempt && !state.apModeStarted) state.forceSetupAp = true;
+        }
+    } else if (state.apModeStarted && !state.wifiChangePending) {
+        if (wifiStartAutomatic(wifiSsid.length() > 0, WiFi.softAPgetStationNum() > 0,
+                               now, state.lastStaRetryMs, WIFI_STA_RETRY_INTERVAL_MS)) {
+            WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
+            state.staAttempt = WifiAttempt::Automatic;
+            state.staRetryStartMs = now;
         }
     }
 }
@@ -1752,8 +1802,11 @@ static void mountFilesystem() {
  * Setup function - boot sequence, NO BLOCKING
  */
 void setup() {
+    Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);
+    Serial.println("\nDayspeck starting");
     mountFilesystem();
     logMessage(("Boot: " + ESP.getResetReason()).c_str());
+    Serial.printf("Reset: %s\n", ESP.getResetReason().c_str());
     loadConfig();
 
     // Initialize I2C with ESP01 pins; fast mode so a frame flush fits the animation budget
@@ -1800,15 +1853,17 @@ void setup() {
     uint32_t resetReason = ESP.getResetInfoPtr()->reason;
     bool restarted = resetReason != REASON_DEFAULT_RST && resetReason != REASON_EXT_SYS_RST;
     if (restarted) WiFi.mode(WIFI_OFF);
-    WiFi.setAutoReconnect(true);
-    WiFi.hostname(deviceName);       // the name the router lists
-    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(false);
     if (wifiSsid.length() > 0) {
+        WiFi.mode(WIFI_STA);
+        WiFi.disconnect();           // discard any old SDK station credentials in RAM only
+        WiFi.hostname(deviceName);   // the name the router lists
+        WiFi.setAutoReconnect(true);
         WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
         // A restart (after an update, a new password or a crash) comes from a device that was set up and
         // running: give the network as long as after an outage before the setup AP takes over
         if (restarted) state.everConnected = true;
-    }
+    } else WiFi.mode(WIFI_OFF);
 
     initWebServer();
     // OTA lives on an unguessable path behind the admin password (see webserver.cpp)

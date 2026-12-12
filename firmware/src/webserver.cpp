@@ -26,6 +26,7 @@
 #include "json_io.h"
 #include <stdlib.h>
 #include <vector>
+#include <lwip/tcp.h>
 
 ESP8266WebServer server(80);
 
@@ -93,7 +94,9 @@ static bool authorized() {
         authLockUntilMs = 0;
         return true;
     }
-    if (++authFailures >= AUTH_MAX_FAILURES) {
+    // The initial request has no credentials; a browser can make several such requests before
+    // showing its login dialog. Only an actual rejected credential counts toward the lockout.
+    if (server.hasHeader("Authorization") && ++authFailures >= AUTH_MAX_FAILURES) {
         authFailures = 0;
         authLockUntilMs = (now + AUTH_LOCKOUT_MS) | 1;   // | 1: never 0, which means unlocked
         logMessage("Web UI locked for 60 s after repeated failed logins");
@@ -194,6 +197,7 @@ static bool validUrl(const String& url) {
 // ---------------------------------------------------------------------------
 
 static void handleRoot() {
+    Serial.println("HTTP: serving page");
     // Stored gzipped (a quarter of the size): every browser unpacks it
     server.sendHeader(F("Content-Encoding"), F("gzip"));
     server.send_P(200, "text/html; charset=utf-8", (PGM_P)index_html_gz, sizeof(index_html_gz));
@@ -737,17 +741,12 @@ static void handleApiWifiConfig() {
     wifiSsid = newSsid;
     wifiPassword = newPassword;
 
-    // Reconnect with the new credentials; if they are wrong the setup AP comes back after 30 s
-    state.everConnected = false;
-    state.disconnectedSinceMs = 0;
-    WiFi.disconnect();
-    WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
-    if (state.apModeStarted) {
-        unsigned long now = millis();
-        state.staRetryStartMs = now ? now : now - 1;   // give this attempt a full window, then go idle again
-    }
-
-    sendMessage(200, ("WiFi settings saved, connecting... Then open http://" + deviceName + ".local").c_str());
+    // Let the response reach the phone before a radio channel change can interrupt it.
+    state.wifiChangePending = true;
+    state.wifiChangeRequestedMs = millis();
+    sendMessage(200, ("WiFi saved. Connecting shortly; your phone may leave Dayspeck. "
+                      "If successful, join your WiFi and open http://" + deviceName +
+                      ".local or use its address in your router. If it fails, reconnect to Dayspeck.").c_str());
 }
 
 static void handleApiEnergy() {
@@ -1151,7 +1150,11 @@ void initWebServer() {
 
     server.collectHeaders("X-Dayspeck");
 
-    server.on("/", guarded(handleRoot));
+    server.on("/", []() {
+        Serial.println("HTTP: request for /");
+        if (authorized()) handleRoot();
+        else Serial.println("HTTP: authentication requested or locked");
+    });
     server.on("/api/token", guarded(handleApiToken));
     server.on("/api/status", guarded(handleApiStatus));
     server.on("/api/logs", guarded(handleApiLogs));
@@ -1180,9 +1183,25 @@ void initWebServer() {
 
     server.onNotFound([]() { sendMessage(404, "Not found"); });
     server.begin();
+    Serial.printf("HTTP: initial listener %s\n", server.getServer().status() == LISTEN ? "ready" : "failed");
+}
+
+bool restartWebServer() {
+    server.begin();
+    bool listening = server.getServer().status() == LISTEN;
+    Serial.printf("HTTP: listener after setup AP %s\n", listening ? "ready" : "failed");
+    return listening;
 }
 
 void handleWebServer() {
+    // A failed tcp_new/bind/listen in the core is otherwise silent. Retry without repeatedly
+    // closing a working listener or disturbing any active request.
+    static unsigned long lastRetry = 0;
+    if (server.getServer().status() != LISTEN && WiFi.getMode() != WIFI_OFF &&
+        (unsigned long)(millis() - lastRetry) >= 10000UL) {
+        lastRetry = millis();
+        restartWebServer();
+    }
     server.handleClient();
     if (rebootAtMs != 0 && (long)(millis() - rebootAtMs) >= 0) {
         WiFi.disconnect();   // leave the network cleanly, so it lets us back in at once

@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <vector>
 #include "motologic.h"   // ScreenList, ScreenNav
+#include "wifi_policy.h"
 
 // System state - single source of truth (defined in main.cpp)
 struct SystemState {
@@ -40,8 +41,14 @@ struct SystemState {
     int8_t        wifiSignal;
     bool          mdnsStarted;
     bool          apModeStarted;
-    unsigned long staRetryStartMs;    // AP mode: start of the current station retry window (0 = idle)
+    WifiAttempt   staAttempt;
+    unsigned long staRetryStartMs;
     unsigned long lastStaRetryMs;     // AP mode: when the last retry window ended
+    bool          wifiChangePending;
+    unsigned long wifiChangeRequestedMs;
+    bool          apStartFailed;
+    unsigned long lastApAttemptMs;
+    bool          forceSetupAp;
     bool          ntpStarted;
 
     // Validity flags
