@@ -6,6 +6,7 @@
 #include "weather.h"     // logMessage
 #include "motologic.h"
 #include "ota_pubkey.h"
+#include "json_io.h"
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <ESP8266httpUpdate.h>
@@ -201,7 +202,7 @@ static bool runCheck() {
     }
 
     JsonDocument doc;
-    if (deserializeJson(doc, body)) {
+    if (parseJsonText(doc, body)) {
         setError("manifest unreadable");
         return false;
     }

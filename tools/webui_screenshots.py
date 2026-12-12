@@ -40,6 +40,18 @@ STATUS = {
     "energy": {"url": "http://192.168.1.20/energy.json", "ok": True, "ageS": 12, "error": ""},
     "weatherApi": {"url": "http://api.open-meteo.com/v1/forecast", "model": "best_match", "units": "metric", "debug": False},
     "ssidLocations": [{"ssid": "OfficeWiFi", "lat": 51.9244, "lon": 4.4777}],
+    "multi": {
+        "role": "leader", "keySet": True, "selfId": "a1b2c3", "synced": False, "leaderName": "",
+        "slot": 0, "count": 3,
+        "members": [
+            {"id": "a1b2c3", "name": "dayspeck-3f2a", "online": True},
+            {"id": "d4e5f6", "name": "dayspeck-hall", "online": True},
+            {"id": "112233", "name": "dayspeck-kitchen", "online": True},
+        ],
+        "peers": [
+            {"id": "445566", "name": "dayspeck-desk", "role": "follower", "keyMatch": True, "ageS": 2},
+        ],
+    },
     "debug": {"weatherValid": True, "weatherAge": 12, "mdnsStarted": True},
 }
 SCAN = {"networks": [{"ssid": "HomeNet", "signalStrength": -58}, {"ssid": "OfficeWiFi", "signalStrength": -71},

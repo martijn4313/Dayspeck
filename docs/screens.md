@@ -29,6 +29,9 @@ rebuilt or reflashed.
 | `heatpump` | [The heat pump](energy.md): what it does, its power and COP, and its temperatures |
 | `solar` | [The solar panels](energy.md): power now, today, the grid, and a bar per hour |
 | `energy` | [The energy flow](energy.md): sun, house and grid, and the heat pump |
+| `spanClock` | [Spanned clock](multi-device.md) across a multi-device row (or the standard clock on 1 device) |
+| `spanWeather` | [Spanned parts-of-day weather](multi-device.md) symbols across a multi-device row (or the 3-part strip on 1 device) |
+| `spanBoth` | [Spanned clock and weather](multi-device.md) across a multi-device row |
 
 The screens with the village (`ride`, `rideOther` and `village`) have the rain, snow, gusts and autumn
 leaves; the leaves also blow across `weather` and `clothes`.
@@ -55,6 +58,7 @@ before you press *Save Settings*:
 |--------|-----|------------|
 | Rider (the default) | ride rating, the other day | week grid, next hours, clock |
 | Kids | village, weather, clothes, countdown | weather report |
+| Multi-device | span clock & weather, span clock, span weather | ride rating, weather report |
 
 Some other ideas:
 
@@ -65,7 +69,7 @@ Some other ideas:
 | a wall without a button (cycle every 20 s) | weather report, ride rating, clock | (none) |
 
 The cards for the outfits (*Clothing*) and the countdowns (*Countdowns*) only show in the web UI while a
-screen that uses them is in one of the lists.
+screen that uses them is in one of the lists (`spanWeather` and `spanBoth` also show *Clothing*).
 
 ## Without a touch sensor
 

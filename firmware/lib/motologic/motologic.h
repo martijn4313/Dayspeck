@@ -352,8 +352,33 @@ size_t fitReport(const WeatherReport& r, char (*lines)[REPORT_COLS + 1], size_t 
 #define SCREEN_HEATPUMP   12   // the heat pump, from the energy monitor on the local network
 #define SCREEN_SOLAR      13   // the solar panels and the grid, from the energy monitor
 #define SCREEN_ENERGY     14   // the flow: sun, house and grid, and the heat pump
-#define SCREEN_COUNT      15
+#define SCREEN_SPAN_CLOCK  15  // multi-device: clock spanned across devices
+#define SCREEN_SPAN_WEATHER 16 // multi-device: weather in symbols spanned across devices
+#define SCREEN_SPAN_BOTH   17  // multi-device: clock on the left, weather symbols on the right
+#define SCREEN_COUNT      18
 #define MAX_SCREEN_SLOTS   6
+
+// Multi-device spanned layouts (2-6 devices; count <= 1 falls back to single-device)
+#define MULTI_MAX_DEVICES 6
+
+#define SPAN_TILE_FULL_CLOCK  0
+#define SPAN_TILE_HH_DATE     1
+#define SPAN_TILE_MM_DATE     2
+#define SPAN_TILE_HH          3
+#define SPAN_TILE_MM_COLON    4
+#define SPAN_TILE_DATE        5
+#define SPAN_TILE_H1          6
+#define SPAN_TILE_H2          7
+#define SPAN_TILE_H2_COLON    8
+#define SPAN_TILE_COLON_DATE  9
+#define SPAN_TILE_M1         10
+#define SPAN_TILE_M2         11
+#define SPAN_TILE_M2_COLON   12
+#define SPAN_TILE_S1         13
+#define SPAN_TILE_S2         14
+
+uint8_t spanClockTileKind(uint8_t slot, uint8_t count);
+uint8_t spanBothClockCount(uint8_t count);
 
 const char* screenName(int id);            // "ride", "rideOther", "week", ...; "" for an unknown id
 int  screenFromName(const char* name);     // the id, or -1 for an unknown name
@@ -373,10 +398,10 @@ struct ScreenNav {
     uint8_t list;
     uint8_t slot;
 };
-// available: bit (1 << id) set for every screen that can be shown right now
+// available: bit (1UL << id) set for every screen that can be shown right now
 int       screenAt(ScreenNav nav, const ScreenList& tap, const ScreenList& hold);
-ScreenNav screenNextTap(ScreenNav nav, const ScreenList& tap, uint16_t available);    // also the auto cycle
-ScreenNav screenNextHold(ScreenNav nav, const ScreenList& tap, const ScreenList& hold, uint16_t available);
+ScreenNav screenNextTap(ScreenNav nav, const ScreenList& tap, uint32_t available);    // also the auto cycle
+ScreenNav screenNextHold(ScreenNav nav, const ScreenList& tap, const ScreenList& hold, uint32_t available);
 
 // ---- Energy monitor ----
 // One JSON document on the local network (docs/energy.md) with the heat pump, the solar panels, the grid and

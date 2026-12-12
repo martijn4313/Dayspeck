@@ -22,9 +22,12 @@
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
 #include "energy.h"
-#include <functional>
+#include "multi.h"
+#include "json_io.h"
+#include <StreamDev.h>
 #include <stdlib.h>
 #include <vector>
+#include <lwip/tcp.h>
 
 ESP8266WebServer server(80);
 
@@ -49,12 +52,43 @@ static unsigned long authLockUntilMs = 0;
 // Helpers
 // ---------------------------------------------------------------------------
 
-static void sendMessage(int code, const char* message) {
+DeserializationError parseJsonStream(JsonDocument& doc, Stream& stream, JsonDocument* filter) {
+    if (filter) return deserializeJson(doc, stream, DeserializationOption::Filter(*filter));
+    JsonDocument allowAll;
+    allowAll.set(true);
+    return deserializeJson(doc, stream, DeserializationOption::Filter(allowAll));
+}
+
+DeserializationError parseJsonText(JsonDocument& doc, const String& text) {
+    StreamConstPtr src(text);
+    return parseJsonStream(doc, src);
+}
+
+size_t formatJsonText(const JsonDocument& doc, String& out) {
+    return serializeJson(doc, out);
+}
+
+static __attribute__((noinline)) void sendJson(int code, const JsonDocument& doc) {
+    String output;
+    formatJsonText(doc, output);
+    server.send(code, "application/json", output);
+}
+
+static JsonObject ensureObj(JsonDocument& doc, const char* key) {
+    return doc[key].is<JsonObject>() ? doc[key].as<JsonObject>() : doc[key].to<JsonObject>();
+}
+
+static __attribute__((noinline)) void jCStr(JsonObject& o, const char* k, const char* v) { o[k] = v; }
+static __attribute__((noinline)) void jStr(JsonObject& o, const char* k, const String& v) { o[k] = v; }
+static __attribute__((noinline)) void jInt(JsonObject& o, const char* k, int v) { o[k] = v; }
+static __attribute__((noinline)) void jUlong(JsonObject& o, const char* k, unsigned long v) { o[k] = v; }
+static __attribute__((noinline)) void jFlt(JsonObject& o, const char* k, float v) { o[k] = v; }
+static __attribute__((noinline)) void jBool(JsonObject& o, const char* k, bool v) { o[k] = v; }
+
+static __attribute__((noinline)) void sendMessage(int code, const char* message) {
     JsonDocument doc;
     doc["message"] = message;
-    String output;
-    serializeJson(doc, output);
-    server.send(code, "application/json", output);
+    sendJson(code, doc);
 }
 
 static void sendMessage(int code, const String& message) {
@@ -76,7 +110,9 @@ static bool authorized() {
         authLockUntilMs = 0;
         return true;
     }
-    if (++authFailures >= AUTH_MAX_FAILURES) {
+    // The initial request has no credentials; a browser can make several such requests before
+    // showing its login dialog. Only an actual rejected credential counts toward the lockout.
+    if (server.hasHeader("Authorization") && ++authFailures >= AUTH_MAX_FAILURES) {
         authFailures = 0;
         authLockUntilMs = (now + AUTH_LOCKOUT_MS) | 1;   // | 1: never 0, which means unlocked
         logMessage("Web UI locked for 60 s after repeated failed logins");
@@ -123,13 +159,12 @@ static bool argFloat(const char* name, float lo, float hi, float& out) {
 
 // Read-modify-write config.json. Writes to a temp file first so that power loss during the
 // save cannot leave a truncated config (loadConfig() recovers config.tmp if needed).
-static bool updateConfig(const std::function<void(JsonDocument&)>& mutate) {
-    JsonDocument doc;
+static __attribute__((noinline)) void beginConfigUpdate(JsonDocument& doc) {
     File file = LittleFS.open("/config.json", "r");
     if (file) {
-        bool unreadable = (bool)deserializeJson(doc, file);
+        DeserializationError err = parseJsonStream(doc, file);
         file.close();
-        if (unreadable) {
+        if (err) {
             // Keep the broken file for recovery instead of silently destroying it
             doc.clear();
             LittleFS.remove("/config.bad");
@@ -137,13 +172,15 @@ static bool updateConfig(const std::function<void(JsonDocument&)>& mutate) {
             logMessage("config.json unreadable, saved as config.bad");
         }
     }
+}
 
-    mutate(doc);
+static __attribute__((noinline)) bool finishConfigUpdate(JsonDocument& doc) {
     doc["version"] = CONFIG_VERSION;
-
+    String json;
+    size_t written = formatJsonText(doc, json);
     File out = LittleFS.open("/config.tmp", "w");
     if (!out) return false;
-    size_t written = serializeJson(doc, out);
+    if (written > 0) written = out.write((const uint8_t*)json.c_str(), json.length());
     out.close();
     if (written == 0) {
         LittleFS.remove("/config.tmp");
@@ -151,6 +188,14 @@ static bool updateConfig(const std::function<void(JsonDocument&)>& mutate) {
     }
     LittleFS.remove("/config.json");
     return LittleFS.rename("/config.tmp", "/config.json");
+}
+
+template <typename Fn>
+static bool updateConfig(Fn&& mutate) {
+    JsonDocument doc;
+    beginConfigUpdate(doc);
+    mutate(doc);
+    return finishConfigUpdate(doc);
 }
 
 static bool validUrl(const String& url) {
@@ -168,6 +213,7 @@ static bool validUrl(const String& url) {
 // ---------------------------------------------------------------------------
 
 static void handleRoot() {
+    Serial.println(F("HTTP: serving page"));
     // Stored gzipped (a quarter of the size): every browser unpacks it
     server.sendHeader(F("Content-Encoding"), F("gzip"));
     server.send_P(200, "text/html; charset=utf-8", (PGM_P)index_html_gz, sizeof(index_html_gz));
@@ -179,123 +225,161 @@ static void handleApiToken() {
     doc["token"] = csrfToken;
     doc["otaPath"] = otaPath;
     doc["defaultPassword"] = adminPasswordIsDefault();
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiStatus() {
     JsonDocument doc;
+    JsonObject root = doc.to<JsonObject>();
 
-    doc["firmware"] = FW_VERSION " (" FW_GIT_HASH ")";
-    doc["lat"] = configLat;
-    doc["lon"] = configLon;
+    jCStr(root, "firmware", FW_VERSION " (" FW_GIT_HASH ")");
+    jFlt(root, "lat", configLat);
+    jFlt(root, "lon", configLon);
 
-    doc["locationName"] = manualLocation ? locationName : String();
-    if (manualLocation) {
-        doc["locationSource"] = "Manual Selection";
-    } else if (ssidBasedLocation) {
-        doc["locationSource"] = "SSID-based";
-    } else if (manualConfigPresent) {
-        doc["locationSource"] = "Configuration file";
-    } else {
-        doc["locationSource"] = "Default Fallback";
-    }
+    jCStr(root, "locationName", manualLocation ? locationName.c_str() : "");
+    jCStr(root, "locationSource",
+          manualLocation ? "Manual Selection"
+          : ssidBasedLocation ? "SSID-based"
+          : manualConfigPresent ? "Configuration file"
+          : "Default Fallback");
 
     JsonObject thresholds = doc["thresholds"].to<JsonObject>();
-    thresholds["maxRainMm"] = maxRainMm;
-    thresholds["maxWindKmh"] = maxWindKmh;
-    thresholds["minTempC"] = minTempC;
-    thresholds["warnWindKmh"] = warnWindKmh;
-    thresholds["rainProbPct"] = rainProbPct;
+    jFlt(thresholds, "maxRainMm", maxRainMm);
+    jFlt(thresholds, "maxWindKmh", maxWindKmh);
+    jFlt(thresholds, "minTempC", minTempC);
+    jFlt(thresholds, "warnWindKmh", warnWindKmh);
+    jFlt(thresholds, "rainProbPct", rainProbPct);
 
     JsonObject kids = doc["kids"].to<JsonObject>();
-    kids["hotFromC"] = kidsLimits.hotFromC;
-    kids["shortsFromC"] = kidsLimits.shortsFromC;
-    kids["sweaterBelowC"] = kidsLimits.sweaterBelowC;
-    kids["coatBelowC"] = kidsLimits.coatBelowC;
-    kids["freezeBelowC"] = kidsLimits.freezeBelowC;
-    kids["windyGustKmh"] = kidsLimits.windyGustKmh;
-    kids["evening"] = kidsSunsetColumn ? "sunset" : "dinner";
-    kids["dinnerHour"] = kidsDinnerHour;
-    kids["nightColumn"] = kidsNightColumn;
-    kids["umbrella"] = kidsUmbrella;
+    jFlt(kids, "hotFromC", kidsLimits.hotFromC);
+    jFlt(kids, "shortsFromC", kidsLimits.shortsFromC);
+    jFlt(kids, "sweaterBelowC", kidsLimits.sweaterBelowC);
+    jFlt(kids, "coatBelowC", kidsLimits.coatBelowC);
+    jFlt(kids, "freezeBelowC", kidsLimits.freezeBelowC);
+    jFlt(kids, "windyGustKmh", kidsLimits.windyGustKmh);
+    jCStr(kids, "evening", kidsSunsetColumn ? "sunset" : "dinner");
+    jInt(kids, "dinnerHour", kidsDinnerHour);
+    jBool(kids, "nightColumn", kidsNightColumn);
+    jBool(kids, "umbrella", kidsUmbrella);
     JsonArray birthdays = kids["birthdays"].to<JsonArray>();
     for (const KidsBirthday& b : kidsBirthdays) {
         if (b.month == 0) continue;
         JsonObject item = birthdays.add<JsonObject>();
         char date[11];
         snprintf(date, sizeof(date), "%04d-%02d-%02d", b.year, b.month, b.day);
-        item["date"] = date;
-        item["initial"] = b.initial ? String(b.initial) : String();
+        jCStr(item, "date", date);
+        char ini[2] = { b.initial, '\0' };
+        jCStr(item, "initial", ini);
     }
-    kids["halloween"] = (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0;
-    kids["sinterklaas"] = (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0;
-    kids["intocht"] = (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0;
-    kids["christmas"] = (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0;
-    kids["countdownDays"] = kidsCountdownDays;
+    jBool(kids, "halloween", (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0);
+    jBool(kids, "sinterklaas", (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0);
+    jBool(kids, "intocht", (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0);
+    jBool(kids, "christmas", (kidsHolidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0);
+    jInt(kids, "countdownDays", kidsCountdownDays);
     if (kidsJournaal.month != 0) {
         char date[11];
         snprintf(date, sizeof(date), "%04d-%02d-%02d", kidsJournaal.year, kidsJournaal.month, kidsJournaal.day);
-        kids["journaal"] = date;
+        jCStr(kids, "journaal", date);
     } else {
-        kids["journaal"] = "";
+        jCStr(kids, "journaal", "");
     }
 
     JsonObject display = doc["display"].to<JsonObject>();
-    display["previewHr"] = previewHr;
-    display["dimAtNight"] = displayDimAtNight;
-    display["nightBrightness"] = displayNightBrightness;
-    display["sleepMinutes"] = displaySleepMinutes;
-    display["alwaysSleep"] = displayAlwaysSleep;
-    display["touchEnabled"] = displayTouchEnabled;
-    display["cycleSeconds"] = displayCycleSeconds;
+    jInt(display, "previewHr", previewHr);
+    jBool(display, "dimAtNight", displayDimAtNight);
+    jInt(display, "nightBrightness", displayNightBrightness);
+    jInt(display, "sleepMinutes", displaySleepMinutes);
+    jBool(display, "alwaysSleep", displayAlwaysSleep);
+    jBool(display, "touchEnabled", displayTouchEnabled);
+    jInt(display, "cycleSeconds", displayCycleSeconds);
     JsonObject screens = display["screens"].to<JsonObject>();
     JsonArray tapNames = screens["tap"].to<JsonArray>();
     for (int i = 0; i < screensTap.count; i++) tapNames.add(screenName(screensTap.ids[i]));
     JsonArray holdNames = screens["hold"].to<JsonArray>();
     for (int i = 0; i < screensHold.count; i++) holdNames.add(screenName(screensHold.ids[i]));
-    screens["returnSeconds"] = screensReturnSeconds;
-    display["language"] = displayLanguage;
-    display["quietStart"] = quietStartHr;
-    display["quietEnd"] = quietEndHr;
+    jInt(screens, "returnSeconds", screensReturnSeconds);
+    jStr(display, "language", displayLanguage);
+    jInt(display, "quietStart", quietStartHr);
+    jInt(display, "quietEnd", quietEndHr);
 
     WeatherData current = getCurrentWeather();
-    doc["current"]["tempC"] = current.tempC;
-    doc["current"]["windKmh"] = current.windKmh;
-    doc["current"]["precipMm"] = current.precipMm;
+    JsonObject cur = doc["current"].to<JsonObject>();
+    jFlt(cur, "tempC", current.tempC);
+    jFlt(cur, "windKmh", current.windKmh);
+    jFlt(cur, "precipMm", current.precipMm);
 
-    doc["wifi"]["connected"] = state.wifiConnected;
-    doc["wifi"]["signalStrength"] = state.wifiSignal;
-    doc["wifi"]["ssid"] = wifiSsid;
-    doc["wifi"]["passwordSet"] = wifiPassword.length() > 0;   // the password itself is never sent
-    doc["wifi"]["hostname"] = deviceName;
+    JsonObject wifi = doc["wifi"].to<JsonObject>();
+    jBool(wifi, "connected", state.wifiConnected);
+    jInt(wifi, "signalStrength", state.wifiSignal);
+    jStr(wifi, "ssid", wifiSsid);
+    jBool(wifi, "passwordSet", wifiPassword.length() > 0);   // the password itself is never sent
+    jStr(wifi, "hostname", deviceName);
 
-    doc["energy"]["url"] = energyUrl;
-    doc["energy"]["ok"] = energyFresh();
-    if (energyFresh()) doc["energy"]["ageS"] = energyAgeMs() / 1000;
-    doc["energy"]["error"] = energyLastError();
-    doc["weatherApi"]["url"] = weatherApiUrl;
-    doc["weatherApi"]["model"] = weatherModel;
-    doc["weatherApi"]["units"] = weatherUnits;
-    doc["weatherApi"]["debug"] = weatherDebug;
+    JsonObject en = doc["energy"].to<JsonObject>();
+    jStr(en, "url", energyUrl);
+    jBool(en, "ok", energyFresh());
+    if (energyFresh()) jUlong(en, "ageS", energyAgeMs() / 1000);
+    jCStr(en, "error", energyLastError());
+
+    JsonObject wapi = doc["weatherApi"].to<JsonObject>();
+    jStr(wapi, "url", weatherApiUrl);
+    jStr(wapi, "model", weatherModel);
+    jStr(wapi, "units", weatherUnits);
+    jBool(wapi, "debug", weatherDebug);
 
     JsonArray ssidLocs = doc["ssidLocations"].to<JsonArray>();
     for (const auto& loc : ssidLocations) {
         JsonObject item = ssidLocs.add<JsonObject>();
-        item["ssid"] = loc.ssid;
-        item["lat"] = loc.lat;
-        item["lon"] = loc.lon;
+        jStr(item, "ssid", loc.ssid);
+        jFlt(item, "lat", loc.lat);
+        jFlt(item, "lon", loc.lon);
+    }
+
+    JsonObject multi = doc["multi"].to<JsonObject>();
+    jCStr(multi, "role", multiRoleName(multiRole));
+    bool keySet = multiKeyValid(multiKey.c_str());
+    jBool(multi, "keySet", keySet);
+    uint32_t selfId = multiSelfId();
+    char idBuf[9];
+    multiFormatId(selfId, idBuf, sizeof(idBuf));
+    jCStr(multi, "selfId", idBuf);
+    jBool(multi, "synced", multiFollowerSynced());
+    jCStr(multi, "leaderName", multiFollowerLeaderName());
+    jInt(multi, "slot", multiFollowerSynced() ? multiFollowerState().slot : multiLeaderSlot());
+    jInt(multi, "count", multiFollowerSynced() ? multiFollowerState().count : multiLeaderCount());
+
+    JsonArray members = multi["members"].to<JsonArray>();
+    for (uint8_t i = 0; i < multiMemberCount; i++) {
+        JsonObject m = members.add<JsonObject>();
+        multiFormatId(multiMembers[i].id, idBuf, sizeof(idBuf));
+        jCStr(m, "id", idBuf);
+        jCStr(m, "name", (multiMembers[i].id == selfId) ? deviceName.c_str() : multiMembers[i].name);
+        jBool(m, "online", multiMemberOnline(multiMembers[i].id));
+    }
+
+    uint8_t myTag[4] = {};
+    multiGroupTagNow(myTag);
+    JsonArray peers = multi["peers"].to<JsonArray>();
+    const MultiPeerTable& pt = multiPeers();
+    unsigned long nowMs = millis();
+    for (size_t i = 0; i < MULTI_MAX_PEERS; i++) {
+        const MultiPeer& p = pt.entries[i];
+        if (!p.used || p.chipId == selfId) continue;
+        JsonObject po = peers.add<JsonObject>();
+        multiFormatId(p.chipId, idBuf, sizeof(idBuf));
+        jCStr(po, "id", idBuf);
+        jCStr(po, "name", p.name);
+        jCStr(po, "role", multiRoleName(p.role));
+        jBool(po, "keyMatch", keySet && (p.flags & MULTI_BEACON_HAS_KEY) != 0 && memcmp(p.groupTag, myTag, 4) == 0);
+        jUlong(po, "ageS", (unsigned long)((nowMs - p.lastSeenMs) / 1000UL));
     }
 
     JsonObject debug = doc["debug"].to<JsonObject>();
-    debug["weatherValid"] = state.weatherValid;
-    debug["weatherAge"] = state.weatherAge;
-    debug["mdnsStarted"] = state.mdnsStarted;
+    jBool(debug, "weatherValid", state.weatherValid);
+    jUlong(debug, "weatherAge", state.weatherAge);
+    jBool(debug, "mdnsStarted", state.mdnsStarted);
 
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiThresholds() {
@@ -312,11 +396,12 @@ static void handleApiThresholds() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["thresholds"]["maxRainMm"] = rain;
-        doc["thresholds"]["maxWindKmh"] = wind;
-        doc["thresholds"]["minTempC"] = temp;
-        doc["thresholds"]["warnWindKmh"] = warn;
-        doc["thresholds"]["rainProbPct"] = prob;
+        JsonObject t = ensureObj(doc, "thresholds");
+        t["maxRainMm"] = rain;
+        t["maxWindKmh"] = wind;
+        t["minTempC"] = temp;
+        t["warnWindKmh"] = warn;
+        t["rainProbPct"] = prob;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -357,16 +442,17 @@ static void handleApiKids() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["kids"]["hotFromC"] = hot;
-        doc["kids"]["shortsFromC"] = shorts;
-        doc["kids"]["sweaterBelowC"] = sweater;
-        doc["kids"]["coatBelowC"] = coat;
-        doc["kids"]["freezeBelowC"] = freeze;
-        doc["kids"]["windyGustKmh"] = gust;
-        doc["kids"]["evening"] = evening;
-        doc["kids"]["dinnerHour"] = dinner;
-        doc["kids"]["nightColumn"] = nightColumn;
-        doc["kids"]["umbrella"] = umbrella;
+        JsonObject o = ensureObj(doc, "kids");
+        o["hotFromC"] = hot;
+        o["shortsFromC"] = shorts;
+        o["sweaterBelowC"] = sweater;
+        o["coatBelowC"] = coat;
+        o["freezeBelowC"] = freeze;
+        o["windyGustKmh"] = gust;
+        o["evening"] = evening;
+        o["dinnerHour"] = dinner;
+        o["nightColumn"] = nightColumn;
+        o["umbrella"] = umbrella;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -377,6 +463,7 @@ static void handleApiKids() {
     kidsSunsetColumn = evening == "sunset";
     kidsNightColumn = nightColumn;
     kidsUmbrella = umbrella;
+    invalidateSpanWeather();
     state.displayDirty = true;
     sendMessage(200, "Clothing settings saved");
 }
@@ -421,19 +508,20 @@ static void handleApiCountdown() {
     if (server.hasArg("christmas")) holidays |= KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS);
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        JsonArray list = doc["kids"]["birthdays"].to<JsonArray>();
+        JsonObject o = ensureObj(doc, "kids");
+        JsonArray list = o["birthdays"].to<JsonArray>();
         for (int i = 0; i < KIDS_MAX_BIRTHDAYS; i++) {
             if (b[i].month == 0) continue;
             JsonObject item = list.add<JsonObject>();
             item["date"] = dates[i];
             item["initial"] = b[i].initial ? String(b[i].initial) : String();
         }
-        doc["kids"]["halloween"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0;
-        doc["kids"]["sinterklaas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0;
-        doc["kids"]["intocht"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0;
-        doc["kids"]["christmas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0;
-        doc["kids"]["countdownDays"] = days;
-        doc["kids"]["journaal"] = journaalDate;   // "" = none
+        o["halloween"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0;
+        o["sinterklaas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0;
+        o["intocht"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0;
+        o["christmas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0;
+        o["countdownDays"] = days;
+        o["journaal"] = journaalDate;   // "" = none
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -471,14 +559,15 @@ static void handleApiDisplay() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         doc["previewHr"] = preview;
-        doc["display"]["dimAtNight"] = dim;
-        doc["display"]["nightBrightness"] = nightPct;
-        doc["display"]["sleepMinutes"] = sleepMin;
-        doc["display"]["alwaysSleep"] = alwaysSleep;
-        doc["display"]["touchEnabled"] = touchOn;
-        doc["display"]["language"] = language;
-        doc["display"]["quietStart"] = qStart;
-        doc["display"]["quietEnd"] = qEnd;
+        JsonObject d = ensureObj(doc, "display");
+        d["dimAtNight"] = dim;
+        d["nightBrightness"] = nightPct;
+        d["sleepMinutes"] = sleepMin;
+        d["alwaysSleep"] = alwaysSleep;
+        d["touchEnabled"] = touchOn;
+        d["language"] = language;
+        d["quietStart"] = qStart;
+        d["quietEnd"] = qEnd;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -494,6 +583,7 @@ static void handleApiDisplay() {
     displayLanguage = language;
     quietStartHr = qStart;
     quietEndHr = qEnd;
+    invalidateSpanWeather();
     state.displayDirty = true;
     sendMessage(200, "Display settings saved");
 }
@@ -545,13 +635,14 @@ static void handleApiScreens() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        JsonObject screens = doc["display"]["screens"].to<JsonObject>();
+        JsonObject d = ensureObj(doc, "display");
+        JsonObject screens = d["screens"].to<JsonObject>();
         JsonArray t = screens["tap"].to<JsonArray>();
         for (int i = 0; i < tap.count; i++) t.add(screenName(tap.ids[i]));
         JsonArray h = screens["hold"].to<JsonArray>();
         for (int i = 0; i < hold.count; i++) h.add(screenName(hold.ids[i]));
         screens["returnSeconds"] = returnSecs;
-        doc["display"]["cycleSeconds"] = cycleSecs;
+        d["cycleSeconds"] = cycleSecs;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -564,6 +655,7 @@ static void handleApiScreens() {
     state.screen = ScreenNav{ 0, 0 };   // start at the (new) home screen
     state.screenEnteredMs = millis();
     state.lastCycleMs = millis();
+    invalidateSpanWeather();
     state.displayDirty = true;
     sendMessage(200, "Screens saved");
 }
@@ -614,9 +706,7 @@ static void handleApiWifiScan() {
     }
     WiFi.scanDelete();
 
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiLogs() {
@@ -632,9 +722,7 @@ static void handleApiLogs() {
     logs.add("[SYS] Weather age: " + String(state.weatherAge) + " min");
     logs.add("[SYS] mDNS: " + String(state.mdnsStarted ? "started" : "not started"));
 
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiWifiConfig() {
@@ -655,8 +743,9 @@ static void handleApiWifiConfig() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["wifi"]["ssid"] = newSsid;
-        doc["wifi"]["password"] = newPassword;
+        JsonObject w = ensureObj(doc, "wifi");
+        w["ssid"] = newSsid;
+        w["password"] = newPassword;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -666,17 +755,12 @@ static void handleApiWifiConfig() {
     wifiSsid = newSsid;
     wifiPassword = newPassword;
 
-    // Reconnect with the new credentials; if they are wrong the setup AP comes back after 30 s
-    state.everConnected = false;
-    state.disconnectedSinceMs = 0;
-    WiFi.disconnect();
-    WiFi.begin(wifiSsid.c_str(), wifiPassword.c_str());
-    if (state.apModeStarted) {
-        unsigned long now = millis();
-        state.staRetryStartMs = now ? now : now - 1;   // give this attempt a full window, then go idle again
-    }
-
-    sendMessage(200, ("WiFi settings saved, connecting... Then open http://" + deviceName + ".local").c_str());
+    // Let the response reach the phone before a radio channel change can interrupt it.
+    state.wifiChangePending = true;
+    state.wifiChangeRequestedMs = millis();
+    sendMessage(200, ("WiFi saved. Connecting shortly; your phone may leave Dayspeck. "
+                      "If successful, join your WiFi and open http://" + deviceName +
+                      ".local or use its address in your router. If it fails, reconnect to Dayspeck.").c_str());
 }
 
 static void handleApiEnergy() {
@@ -732,7 +816,150 @@ static void handleApiWeatherConfig() {
     weatherUnits = units;
     weatherDebug = debug;
     state.fetchNow = true;
+    invalidateSpanWeather();
     sendMessage(200, "Weather API configuration saved");
+}
+
+static void handleApiMulti() {
+    String roleStr = server.arg("role");
+    roleStr.trim();
+    roleStr.toLowerCase();
+    if (roleStr != "off" && roleStr != "leader" && roleStr != "follower") {
+        sendMessage(400, "Choose Off, Leader or Follower");
+        return;
+    }
+    uint8_t newRole = multiRoleFromName(roleStr.c_str());
+
+    String key = server.arg("key");
+    if (key.length() == 0) {
+        if (multiKeyValid(multiKey.c_str())) {
+            key = multiKey;
+        } else if (newRole != MULTI_ROLE_OFF) {
+            sendMessage(400, "Set a group key (4-32 characters)");
+            return;
+        }
+    } else if (!multiKeyValid(key.c_str())) {
+        sendMessage(400, "Group key must be 4-32 printable ASCII characters");
+        return;
+    }
+
+    MultiMember newMembers[MULTI_MAX_DEVICES];
+    uint8_t newCount = 0;
+    uint32_t selfId = multiSelfId();
+    auto resolveMemberName = [&](uint32_t id, char* out, size_t cap) {
+        if (id == selfId) {
+            snprintf(out, cap, "%s", deviceName.c_str());
+            return;
+        }
+        const MultiPeer* p = multiPeerFind(multiPeers(), id);
+        if (p && p->name[0] != '\0') {
+            snprintf(out, cap, "%s", p->name);
+            return;
+        }
+        for (uint8_t j = 0; j < multiMemberCount; j++) {
+            if (multiMembers[j].id == id && multiMembers[j].name[0] != '\0') {
+                snprintf(out, cap, "%s", multiMembers[j].name);
+                return;
+            }
+        }
+        out[0] = '\0';
+    };
+
+    if (newRole == MULTI_ROLE_LEADER) {
+        String membersArg = server.arg("members");
+        bool hasSelf = false;
+        int start = 0;
+        while (start < (int)membersArg.length()) {
+            int comma = membersArg.indexOf(',', start);
+            String tok = (comma < 0) ? membersArg.substring(start) : membersArg.substring(start, comma);
+            tok.trim();
+            start = (comma < 0) ? (int)membersArg.length() : comma + 1;
+            if (tok.length() == 0) continue;
+
+            uint32_t id = 0;
+            if (!multiParseId(tok.c_str(), id)) {
+                sendMessage(400, "Invalid device ID in members list");
+                return;
+            }
+            bool dup = false;
+            for (uint8_t j = 0; j < newCount; j++) {
+                if (newMembers[j].id == id) { dup = true; break; }
+            }
+            if (dup) continue;
+            if (newCount >= MULTI_MAX_DEVICES) {
+                sendMessage(400, "At most 6 devices can be grouped");
+                return;
+            }
+            newMembers[newCount].id = id;
+            resolveMemberName(id, newMembers[newCount].name, sizeof(newMembers[newCount].name));
+            if (id == selfId) hasSelf = true;
+            newCount++;
+        }
+        if (!hasSelf) {
+            if (newCount >= MULTI_MAX_DEVICES) {
+                sendMessage(400, "At most 6 devices including this leader");
+                return;
+            }
+            newMembers[newCount].id = selfId;
+            resolveMemberName(selfId, newMembers[newCount].name, sizeof(newMembers[newCount].name));
+            newCount++;
+        }
+    } else {
+        newCount = multiMemberCount;
+        for (uint8_t i = 0; i < newCount; i++) newMembers[i] = multiMembers[i];
+    }
+
+    bool saved = updateConfig([&](JsonDocument& doc) {
+        JsonObject m = doc["multi"].to<JsonObject>();
+        m["role"] = multiRoleName(newRole);
+        m["key"] = key;
+        JsonArray arr = m["members"].to<JsonArray>();
+        for (uint8_t i = 0; i < newCount; i++) {
+            char buf[9];
+            multiFormatId(newMembers[i].id, buf, sizeof(buf));
+            JsonObject item = arr.add<JsonObject>();
+            item["id"] = buf;
+            item["name"] = newMembers[i].name;
+        }
+    });
+    if (!saved) {
+        sendMessage(500, "Could not save configuration");
+        return;
+    }
+
+    multiRole = newRole;
+    multiKey = key;
+    multiMemberCount = newCount;
+    for (uint8_t i = 0; i < newCount; i++) multiMembers[i] = newMembers[i];
+    multiNotifyConfigChanged();
+    invalidateSpanWeather();
+    if (newRole != MULTI_ROLE_FOLLOWER && !state.weatherValid) state.fetchNow = true;
+    state.displayDirty = true;
+    sendMessage(200, "Multi-device settings saved");
+}
+
+static void handleApiMultiIdentify() {
+    uint32_t targetId = 0;
+    if (!multiParseId(server.arg("id").c_str(), targetId)) {
+        sendMessage(400, "Invalid device ID");
+        return;
+    }
+    if (targetId != multiSelfId() && !multiKeyValid(multiKey.c_str())) {
+        sendMessage(409, "Set a group key before identifying other devices");
+        return;
+    }
+    uint8_t slotNum = 0;
+    for (uint8_t i = 0; i < multiMemberCount; i++) {
+        if (multiMembers[i].id == targetId) {
+            slotNum = i + 1;
+            break;
+        }
+    }
+    if (!multiTriggerIdentify(targetId, slotNum)) {
+        sendMessage(404, "Device not reachable on the network");
+        return;
+    }
+    sendMessage(200, "Flashing display...");
 }
 
 // Persist the whole ssidLocations list
@@ -810,7 +1037,8 @@ static void handleApiPassword() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["auth"]["password"] = newPassword;
+        JsonObject a = ensureObj(doc, "auth");
+        a["password"] = newPassword;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -861,9 +1089,7 @@ static void handleApiOta() {
     doc["size"] = otaStatus.size;
     doc["freeSpace"] = otaFreeSpace();
     doc["error"] = otaStatus.error;
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiOtaCheck() {
@@ -908,8 +1134,9 @@ static void handleApiOtaSettings() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["ota"]["url"] = url;
-        doc["ota"]["autoCheck"] = autoCheck;
+        JsonObject ota = ensureObj(doc, "ota");
+        ota["url"] = url;
+        ota["autoCheck"] = autoCheck;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -937,36 +1164,64 @@ void initWebServer() {
 
     server.collectHeaders("X-Dayspeck");
 
-    server.on("/", guarded(handleRoot));
-    server.on("/api/token", guarded(handleApiToken));
-    server.on("/api/status", guarded(handleApiStatus));
-    server.on("/api/logs", guarded(handleApiLogs));
-    server.on("/api/wifi/scan", guarded(handleApiWifiScan));
-    server.on("/api/ota", guarded(handleApiOta));
-
-    server.on("/api/thresholds", guardedPost(handleApiThresholds));
-    server.on("/api/display", guardedPost(handleApiDisplay));
-    server.on("/api/screens", guardedPost(handleApiScreens));
-    server.on("/api/demo", guardedPost(handleApiDemo));
-    server.on("/api/kids", guardedPost(handleApiKids));
-    server.on("/api/countdown", guardedPost(handleApiCountdown));
-    server.on("/api/location", guardedPost(handleApiLocation));
-    server.on("/api/wifi/config", guardedPost(handleApiWifiConfig));
-    server.on("/api/weatherconfig", guardedPost(handleApiWeatherConfig));
-    server.on("/api/energy", guardedPost(handleApiEnergy));
-    server.on("/api/ssidlocation", guardedPost(handleApiSsidLocation));
-    server.on("/api/ssidlocation/delete", guardedPost(handleApiSsidLocationDelete));
-    server.on("/api/password", guardedPost(handleApiPassword));
-    server.on("/api/hostname", guardedPost(handleApiHostname));
-    server.on("/api/ota/check", guardedPost(handleApiOtaCheck));
-    server.on("/api/ota/install", guardedPost(handleApiOtaInstall));
-    server.on("/api/ota/settings", guardedPost(handleApiOtaSettings));
+    server.on("/", []() {
+        Serial.println(F("HTTP: request for /"));
+        if (authorized()) handleRoot();
+        else Serial.println(F("HTTP: authentication requested or locked"));
+    });
+    struct Route { const char* path; void (*fn)(); };
+    static const Route GET_ROUTES[] = {
+        { "/api/token", handleApiToken },
+        { "/api/status", handleApiStatus },
+        { "/api/logs", handleApiLogs },
+        { "/api/wifi/scan", handleApiWifiScan },
+        { "/api/ota", handleApiOta },
+    };
+    static const Route POST_ROUTES[] = {
+        { "/api/thresholds", handleApiThresholds },
+        { "/api/display", handleApiDisplay },
+        { "/api/screens", handleApiScreens },
+        { "/api/demo", handleApiDemo },
+        { "/api/kids", handleApiKids },
+        { "/api/countdown", handleApiCountdown },
+        { "/api/location", handleApiLocation },
+        { "/api/wifi/config", handleApiWifiConfig },
+        { "/api/weatherconfig", handleApiWeatherConfig },
+        { "/api/energy", handleApiEnergy },
+        { "/api/multi", handleApiMulti },
+        { "/api/multi/identify", handleApiMultiIdentify },
+        { "/api/ssidlocation", handleApiSsidLocation },
+        { "/api/ssidlocation/delete", handleApiSsidLocationDelete },
+        { "/api/password", handleApiPassword },
+        { "/api/hostname", handleApiHostname },
+        { "/api/ota/check", handleApiOtaCheck },
+        { "/api/ota/install", handleApiOtaInstall },
+        { "/api/ota/settings", handleApiOtaSettings },
+    };
+    for (const Route& r : GET_ROUTES) server.on(r.path, guarded(r.fn));
+    for (const Route& r : POST_ROUTES) server.on(r.path, guardedPost(r.fn));
 
     server.onNotFound([]() { sendMessage(404, "Not found"); });
     server.begin();
+    Serial.printf_P(PSTR("HTTP: initial listener %s\n"), server.getServer().status() == LISTEN ? "ready" : "failed");
+}
+
+bool restartWebServer() {
+    server.begin();
+    bool listening = server.getServer().status() == LISTEN;
+    Serial.printf_P(PSTR("HTTP: listener after setup AP %s\n"), listening ? "ready" : "failed");
+    return listening;
 }
 
 void handleWebServer() {
+    // A failed tcp_new/bind/listen in the core is otherwise silent. Retry without repeatedly
+    // closing a working listener or disturbing any active request.
+    static unsigned long lastRetry = 0;
+    if (server.getServer().status() != LISTEN && WiFi.getMode() != WIFI_OFF &&
+        (unsigned long)(millis() - lastRetry) >= 10000UL) {
+        lastRetry = millis();
+        restartWebServer();
+    }
     server.handleClient();
     if (rebootAtMs != 0 && (long)(millis() - rebootAtMs) >= 0) {
         WiFi.disconnect();   // leave the network cleanly, so it lets us back in at once

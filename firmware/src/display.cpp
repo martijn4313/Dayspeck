@@ -1050,30 +1050,38 @@ struct ScaledCanvas {
     Adafruit_SSD1306 &d;
     float k;
     int ox, oy;
-    int X(int x) const { return ox + (int)lroundf(x * k); }
-    int Y(int y) const { return oy + (int)lroundf(y * k); }
+    int X(int x) const { return k == 1.0f ? ox + x : ox + (int)lroundf(x * k); }
+    int Y(int y) const { return k == 1.0f ? oy + y : oy + (int)lroundf(y * k); }
+    int R(int r) const { if (k == 1.0f) return r; int rr = (int)lroundf(r * k); return rr < 1 ? 1 : rr; }
+    bool getPixel(int x, int y) const { return d.getPixel(X(x), Y(y)); }
     void drawPixel(int x, int y, uint16_t c) { d.drawPixel(X(x), Y(y), c); }
     void fillRect(int x, int y, int w, int h, uint16_t c) {
+        if (w <= 0 || h <= 0) return;
         int x0 = X(x), y0 = Y(y), x1 = X(x + w), y1 = Y(y + h);
         d.fillRect(x0, y0, x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1, c);
     }
-    void drawFastHLine(int x, int y, int w, uint16_t c) { int x0 = X(x), x1 = X(x + w); d.drawFastHLine(x0, Y(y), x1 > x0 ? x1 - x0 : 1, c); }
-    void drawFastVLine(int x, int y, int h, uint16_t c) { int y0 = Y(y), y1 = Y(y + h); d.drawFastVLine(X(x), y0, y1 > y0 ? y1 - y0 : 1, c); }
+    void drawFastHLine(int x, int y, int w, uint16_t c) { if (w <= 0) return; int x0 = X(x), x1 = X(x + w); d.drawFastHLine(x0, Y(y), x1 > x0 ? x1 - x0 : 1, c); }
+    void drawFastVLine(int x, int y, int h, uint16_t c) { if (h <= 0) return; int y0 = Y(y), y1 = Y(y + h); d.drawFastVLine(X(x), y0, y1 > y0 ? y1 - y0 : 1, c); }
     void drawLine(int x0, int y0, int x1, int y1, uint16_t c) { d.drawLine(X(x0), Y(y0), X(x1), Y(y1), c); }
     void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) {
         d.fillTriangle(X(x0), Y(y0), X(x1), Y(y1), X(x2), Y(y2), c);
     }
-    void fillCircle(int x, int y, int r, uint16_t c) { int rr = (int)lroundf(r * k); d.fillCircle(X(x), Y(y), rr < 1 ? 1 : rr, c); }
+    void fillCircle(int x, int y, int r, uint16_t c) { d.fillCircle(X(x), Y(y), R(r), c); }
+    void drawCircle(int x, int y, int r, uint16_t c) { d.drawCircle(X(x), Y(y), R(r), c); }
+    void drawCircleHelper(int x, int y, int r, uint8_t corner, uint16_t c) {
+        d.drawCircleHelper(X(x), Y(y), R(r), corner, c);
+    }
 };
+static ScaledCanvas unscaled(Adafruit_SSD1306 &d) { return ScaledCanvas{ d, 1.0f, 0, 0 }; }
 
 // Filled convex quadrilateral
-template <typename G> static void fillQuad(G &d, int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3) {
+static void fillQuad(ScaledCanvas &d, int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3) {
     d.fillTriangle(x0, y0, x1, y1, x2, y2, SSD1306_WHITE);
     d.fillTriangle(x0, y0, x2, y2, x3, y3, SSD1306_WHITE);
 }
 
 // T-shirt silhouette. Coordinates are given for a 48x30 box and scaled by num/den.
-template <typename G> static void drawShirt(G &d, int ox, int oy, int num, int den) {
+static void drawShirt(ScaledCanvas &d, int ox, int oy, int num, int den) {
     #define SX(v) (ox + (v) * num / den)
     #define SY(v) (oy + (v) * num / den)
     d.fillRect(SX(12), SY(1), SX(36) - SX(12), SY(30) - SY(1), SSD1306_WHITE);
@@ -1085,21 +1093,21 @@ template <typename G> static void drawShirt(G &d, int ox, int oy, int num, int d
 }
 
 // Shorts silhouette, 34 wide and `h` tall
-template <typename G> static void drawShorts(G &d, int ox, int oy, int h) {
+static void drawShorts(ScaledCanvas &d, int ox, int oy, int h) {
     d.fillRect(ox, oy, 34, h, SSD1306_WHITE);
     d.fillTriangle(ox + 17, oy + h / 2 - 1, ox + 13, oy + h, ox + 21, oy + h, SSD1306_BLACK);   // between the legs
     d.drawFastHLine(ox, oy + 3, 34, SSD1306_BLACK);                                          // waistband
 }
 
 // Long-sleeved garment, 56 wide: body `len` tall, sleeves ending about 10 px above the hem
-template <typename G> static void drawLongSleeved(G &d, int ox, int oy, int len) {
+static void drawLongSleeved(ScaledCanvas &d, int ox, int oy, int len) {
     d.fillRect(ox + 14, oy + 1, 28, len, SSD1306_WHITE);
     fillQuad(d, ox + 15, oy + 1, ox + 6, oy + 6, ox + 1, oy + len - 10, ox + 9, oy + len - 8);
     fillQuad(d, ox + 41, oy + 1, ox + 50, oy + 6, ox + 55, oy + len - 10, ox + 47, oy + len - 8);
 }
 
 // Sweater: V neck, ribbed hem and cuffs, 56x52
-template <typename G> static void drawSweater(G &d, int ox, int oy) {
+static void drawSweater(ScaledCanvas &d, int ox, int oy) {
     drawLongSleeved(d, ox, oy, 50);
     d.fillTriangle(ox + 22, oy, ox + 34, oy, ox + 28, oy + 8, SSD1306_BLACK);     // neck
     d.drawFastHLine(ox + 14, oy + 45, 28, SSD1306_BLACK);                          // hem
@@ -1108,7 +1116,7 @@ template <typename G> static void drawSweater(G &d, int ox, int oy) {
 }
 
 // Sun cap with the peak to the right, centred on cx, top at oy (about 22x9)
-template <typename G> static void drawCap(G &d, int cx, int oy) {
+static void drawCap(ScaledCanvas &d, int cx, int oy) {
     d.fillCircle(cx, oy + 8, 8, SSD1306_WHITE);
     d.fillRect(cx - 9, oy + 9, 19, 8, SSD1306_BLACK);           // keep the top half: the crown
     d.fillRect(cx, oy + 7, 14, 2, SSD1306_WHITE);                // peak
@@ -1116,7 +1124,7 @@ template <typename G> static void drawCap(G &d, int cx, int oy) {
 }
 
 // Knitted hat with a pompom, centred on cx, top at oy (about 22x15)
-template <typename G> static void drawBeanie(G &d, int cx, int oy) {
+static void drawBeanie(ScaledCanvas &d, int cx, int oy) {
     d.fillCircle(cx, oy + 13, 10, SSD1306_WHITE);
     d.fillRect(cx - 11, oy + 14, 23, 11, SSD1306_BLACK);        // keep the dome
     d.fillRect(cx - 11, oy + 10, 23, 5, SSD1306_WHITE);          // turned-up rim
@@ -1125,7 +1133,7 @@ template <typename G> static void drawBeanie(G &d, int cx, int oy) {
 }
 
 // Hooded rain coat with buttons, and rain boots, 56x64
-template <typename G> static void drawRainOutfit(G &d, int ox, int oy) {
+static void drawRainOutfit(ScaledCanvas &d, int ox, int oy) {
     drawLongSleeved(d, ox, oy + 12, 40);
     d.fillCircle(ox + 28, oy + 8, 9, SSD1306_WHITE);             // hood
     d.fillCircle(ox + 28, oy + 10, 5, SSD1306_BLACK);            // face opening
@@ -1140,7 +1148,7 @@ template <typename G> static void drawRainOutfit(G &d, int ox, int oy) {
 }
 
 // Padded winter coat with a zip and a scarf, 56x64; `freezing` adds a knitted hat and mittens
-template <typename G> static void drawWinterOutfit(G &d, int ox, int oy, bool freezing) {
+static void drawWinterOutfit(ScaledCanvas &d, int ox, int oy, bool freezing) {
     if (freezing) drawBeanie(d, ox + 28, oy);
     drawLongSleeved(d, ox, oy + 16, 47);
     for (int y = 27; y <= 54; y += 9) d.drawFastHLine(ox, oy + y, 56, SSD1306_BLACK);   // padding
@@ -1161,7 +1169,7 @@ template <typename G> static void drawWinterOutfit(G &d, int ox, int oy, bool fr
 }
 
 // One outfit, drawn in the artwork's own 56x64 coordinates
-template <typename G> static void drawOutfit(G &d, int ox, int outfit) {
+static __attribute__((noinline)) void drawOutfit(ScaledCanvas &d, int ox, int outfit) {
     switch (outfit) {
     case OUTFIT_HOT:
         drawCap(d, ox + 26, 0);
@@ -1193,7 +1201,7 @@ template <typename G> static void drawOutfit(G &d, int ox, int outfit) {
 // ---- Small weather pictures (about 28x26, in the band y 17..42) ---------------------------------------
 
 // Cloud, about 28x17, centred on cx; `grow` fattens it (drawn in black first to cut it out of what is behind)
-static void drawSmallCloud(Adafruit_SSD1306 &d, int cx, int oy, int grow, uint16_t color) {
+static void drawSmallCloud(ScaledCanvas &d, int cx, int oy, int grow, uint16_t color) {
     int ox = cx - 14;
     d.fillCircle(ox + 7, oy + 11, 5 + grow, color);
     d.fillCircle(ox + 14, oy + 7, 7 + grow, color);
@@ -1201,7 +1209,7 @@ static void drawSmallCloud(Adafruit_SSD1306 &d, int cx, int oy, int grow, uint16
     d.fillRect(ox + 7 - grow, oy + 11, 15 + 2 * grow, 6 + grow, color);
 }
 
-static void drawSmallSun(Adafruit_SSD1306 &d, int cx, int cy, int r) {
+static void drawSmallSun(ScaledCanvas &d, int cx, int cy, int r) {
     d.fillCircle(cx, cy, r, SSD1306_WHITE);
     static const int8_t dir[8][2] = { {1,0}, {1,1}, {0,1}, {-1,1}, {-1,0}, {-1,-1}, {0,-1}, {1,-1} };
     for (int i = 0; i < 8; i++) {
@@ -1212,13 +1220,13 @@ static void drawSmallSun(Adafruit_SSD1306 &d, int cx, int cy, int r) {
     }
 }
 
-static void drawSmallMoon(Adafruit_SSD1306 &d, int cx, int cy, int r) {
+static void drawSmallMoon(ScaledCanvas &d, int cx, int cy, int r) {
     d.fillCircle(cx, cy, r, SSD1306_WHITE);
     d.fillCircle(cx + r * 2 / 5, cy - r / 4, r * 5 / 6, SSD1306_BLACK);   // bite out of it: a crescent
 }
 
 // Sun half under the horizon, centred on cx with the horizon at hy: the sun setting
-static void drawSettingSun(Adafruit_SSD1306 &d, int cx, int hy, int r, int horizonHalf) {
+static void drawSettingSun(ScaledCanvas &d, int cx, int hy, int r, int horizonHalf) {
     d.fillCircle(cx, hy, r, SSD1306_WHITE);
     d.fillRect(cx - r - 1, hy + 1, 2 * r + 3, r + 1, SSD1306_BLACK);   // the part below the horizon
     static const int8_t dir[5][2] = { {1,0}, {1,-1}, {0,-1}, {-1,-1}, {-1,0} };
@@ -1232,7 +1240,7 @@ static void drawSettingSun(Adafruit_SSD1306 &d, int cx, int hy, int r, int horiz
 }
 
 // The sky light of a clear picture: sun, setting sun or moon
-static void drawSmallSky(Adafruit_SSD1306 &d, int cx, int cy, int r, int light) {
+static void drawSmallSky(ScaledCanvas &d, int cx, int cy, int r, int light) {
     if (light == KIDS_LIGHT_DARK) drawSmallMoon(d, cx, cy, r + r / 2);
     else if (light == KIDS_LIGHT_DUSK) drawSettingSun(d, cx, cy + r, r + 1, r + 6);
     else drawSmallSun(d, cx, cy, r);
@@ -1243,13 +1251,14 @@ static void drawSmallSky(Adafruit_SSD1306 &d, int cx, int cy, int r, int light) 
 // top edge of the number (x numLeft..numRight) and vanish beside it; flakes melt into it. Rain that starts at
 // frame startFrame only has the drops that left the cloud since then; rain that stopped at stopFrame only the
 // ones still on their way down (-1: none of that).
-static void drawSmallPrecip(Adafruit_SSD1306 &d, int cx, bool snow, int level, unsigned long frame, int numLeft,
-                            int numRight, int xmin = 0, int xmax = 127, long startFrame = -1, long stopFrame = -1) {
+static void drawSmallPrecip(ScaledCanvas &d, int cx, bool snow, int level, unsigned long frame, int numLeft,
+                            int numRight, int xmin = 0, int xmax = 127, long startFrame = -1, long stopFrame = -1,
+                            int ground = 44) {
     static const uint8_t DROPS[4] = { 2, 3, 5, 7 }, FLAKES[4] = { 2, 3, 4, 6 };
     static const uint8_t DROP_SPEED[4] = { 1, 2, 2, 3 };   // px per frame
     static const uint8_t DROP_LEN[4] = { 2, 2, 3, 3 };
-    const int top = 34, ground = 44;                       // under the cloud, just above the number (y 45)
-    const unsigned fall = ground - top + 1;
+    const int top = 34;                                    // under the cloud, just above the number (y 45)
+    const unsigned fall = (unsigned)(ground - top + 1);
     if (level < 0 || level > 3) level = 0;
     unsigned n = snow ? FLAKES[level] : DROPS[level];
     auto stepsAt = [&](unsigned long f) -> unsigned long {
@@ -1293,7 +1302,7 @@ static void drawSmallPrecip(Adafruit_SSD1306 &d, int cx, bool snow, int level, u
 // Fog: three bands of mist under the big cloud at cx, where the rain would fall, cut off outside xmin..xmax.
 // The mist hides what is behind it (the lower edge of the sun or moon). `pct` is how far the bands have spread
 // out from their middle (100: all the way), for mist that comes up or lifts.
-static void drawSmallFog(Adafruit_SSD1306 &d, int cx, int xmin = 0, int xmax = 127, int pct = 100) {
+static void drawSmallFog(ScaledCanvas &d, int cx, int xmin = 0, int xmax = 127, int pct = 100) {
     for (int i = -1; i < 3; i++) {                       // -1: the black behind the bands
         int mid = cx + (i == 1 ? 3 : -2), half = i < 0 ? 14 : (10 * pct + 50) / 100;
         int x0 = (i < 0 ? cx : mid) - half, x1 = (i < 0 ? cx : mid) + half;
@@ -1305,8 +1314,8 @@ static void drawSmallFog(Adafruit_SSD1306 &d, int cx, int xmin = 0, int xmax = 1
     }
 }
 
-static void drawSmallWeather(Adafruit_SSD1306 &d, int cx, int weather, int light, int precip, unsigned long frame,
-                             int numLeft, int numRight) {
+static __attribute__((noinline)) void drawSmallWeather(ScaledCanvas &d, int cx, int weather, int light, int precip, unsigned long frame,
+                                                     int numLeft, int numRight, int xmin = 0, int xmax = 127, int ground = 44) {
     const int y = 17;
     switch (weather) {
     case KIDS_WEATHER_PARTLY:
@@ -1320,21 +1329,21 @@ static void drawSmallWeather(Adafruit_SSD1306 &d, int cx, int weather, int light
         break;
     case KIDS_WEATHER_FOG:
         drawSmallCloud(d, cx, y - 1, 0, SSD1306_WHITE);
-        drawSmallFog(d, cx);
+        drawSmallFog(d, cx, xmin, xmax);
         break;
     case KIDS_WEATHER_RAIN:
         drawSmallCloud(d, cx, y - 1, 0, SSD1306_WHITE);
-        drawSmallPrecip(d, cx, false, precip, frame, numLeft, numRight);
+        drawSmallPrecip(d, cx, false, precip, frame, numLeft, numRight, xmin, xmax, -1, -1, ground);
         break;
     case KIDS_WEATHER_STORM:
         drawSmallCloud(d, cx, y - 1, 0, SSD1306_WHITE);
         d.fillTriangle(cx - 1, y + 15, cx + 5, y + 15, cx - 3, y + 21, SSD1306_WHITE);   // lightning bolt
         d.fillTriangle(cx - 4, y + 20, cx + 3, y + 20, cx - 4, y + 27, SSD1306_WHITE);
-        drawSmallPrecip(d, cx, false, precip, frame, numLeft, numRight);
+        drawSmallPrecip(d, cx, false, precip, frame, numLeft, numRight, xmin, xmax, -1, -1, ground);
         break;
     case KIDS_WEATHER_SNOW:
         drawSmallCloud(d, cx, y - 1, 0, SSD1306_WHITE);
-        drawSmallPrecip(d, cx, true, precip, frame, numLeft, numRight);
+        drawSmallPrecip(d, cx, true, precip, frame, numLeft, numRight, xmin, xmax, -1, -1, ground);
         break;
     case KIDS_WEATHER_WIND:
         for (int i = 0; i < 3; i++) {
@@ -1351,18 +1360,18 @@ static void drawSmallWeather(Adafruit_SSD1306 &d, int cx, int weather, int light
 // ---- The time-lapse of a column ---------------------------------------------------------------------
 
 // A filled circle cut off outside x xmin..xmax
-static void fillCircleClipped(Adafruit_SSD1306 &d, int cx, int cy, int r, uint16_t color, int xmin, int xmax) {
+static void fillCircleClipped(ScaledCanvas &d, int cx, int cy, int r, uint16_t color, int xmin, int xmax) {
     for (int dy = -r; dy <= r; dy++) {
         int half = (int)sqrtf((float)(r * r - dy * dy) + 0.5f);
         int x0 = cx - half, x1 = cx + half;
         if (x0 < xmin) x0 = xmin;
         if (x1 > xmax) x1 = xmax;
-        if (x1 >= x0) d.drawFastHLine(x0, cy + dy, x1 - x0 + 1, color);
+        if (x1 >= x0) d.fillRect(x0, cy + dy, x1 - x0 + 1, 1, color);
     }
 }
 
 // drawSmallCloud cut off outside x xmin..xmax (a cloud gliding past the edge of its column)
-static void drawSmallCloudClipped(Adafruit_SSD1306 &d, int cx, int oy, int grow, uint16_t color, int xmin, int xmax) {
+static void drawSmallCloudClipped(ScaledCanvas &d, int cx, int oy, int grow, uint16_t color, int xmin, int xmax) {
     int ox = cx - 14;
     fillCircleClipped(d, ox + 7, oy + 11, 5 + grow, color, xmin, xmax);
     fillCircleClipped(d, ox + 14, oy + 7, 7 + grow, color, xmin, xmax);
@@ -1391,8 +1400,9 @@ static bool isBigCloud(int weather) {
 // "partly cloudy", then the big cloud with its rain, snow or lightning. In the last moments of an hour the clouds
 // of the next hour glide in from the right, and clouds that are not in the next hour glide out to the left, each
 // taking its rain along; from the last hour back to the first too, so the loop has no seam.
-static void drawTimelapse(Adafruit_SSD1306 &d, int cx, const KidsColumn &c, unsigned long elapsedMs,
-                          unsigned long loopMs, int numLeft, int numRight) {
+static __attribute__((noinline)) void drawTimelapse(ScaledCanvas &d, int cx, const KidsColumn &c, unsigned long elapsedMs,
+                                                  unsigned long loopMs, int numLeft, int numRight,
+                                                  int halfW = KIDS_COL_W / 2, int ground = 44) {
     const int y = 17;
     unsigned long frame = elapsedMs / RAIN_FRAME_INTERVAL;
     unsigned n = c.hours;
@@ -1404,7 +1414,7 @@ static void drawTimelapse(Adafruit_SSD1306 &d, int cx, const KidsColumn &c, unsi
     int cur = c.hourSky[idx], next = c.hourSky[nextIdx];   // windy hours: their sky, the gusts come on top
     unsigned long glideMs = hourMs / 2 < 900 ? hourMs / 2 : 900;
     int p = within + glideMs >= hourMs ? (int)((within + glideMs - hourMs) * 100 / glideMs) : -1;   // 0..100
-    int xmin = cx - KIDS_COL_W / 2, xmax = cx + KIDS_COL_W / 2 - 1;
+    int xmin = cx - halfW, xmax = cx + halfW - 1;
 
     // The sun or moon, always the big one (unlike the still partly cloudy picture): clouds pass in front of it
     // and it never changes size. None when the column never clears up.
@@ -1495,18 +1505,18 @@ static void drawTimelapse(Adafruit_SSD1306 &d, int cx, const KidsColumn &c, unsi
     if (wet) {
         bool fresh = stayed && (!prevWet || (prev == KIDS_WEATHER_SNOW) != (w == KIDS_WEATHER_SNOW));
         drawSmallPrecip(d, bigX, w == KIDS_WEATHER_SNOW, c.hourPrecip[owner], frame, numLeft, numRight, xmin, xmax,
-                        fresh ? hourFrame : -1);
+                        fresh ? hourFrame : -1, -1, ground);
     }
     if (stayed && prevWet && (!wet || (prev == KIDS_WEATHER_SNOW) != (w == KIDS_WEATHER_SNOW))) {
         drawSmallPrecip(d, bigX, prev == KIDS_WEATHER_SNOW, c.hourPrecip[prevIdx], frame, numLeft, numRight, xmin,
-                        xmax, -1, hourFrame);
+                        xmax, -1, hourFrame, ground);
     }
 }
 
 // The gusts of the windy hours in a column's time-lapse, blowing from left to right across its sky. A gust
 // that set off in a windy hour blows on to the edge, so the wind comes in and dies down instead of switching.
-static void drawTimelapseWind(Adafruit_SSD1306 &d, int cx, const KidsColumn &c, unsigned long elapsedMs,
-                              unsigned long loopMs) {
+static void drawTimelapseWind(ScaledCanvas &d, int cx, const KidsColumn &c, unsigned long elapsedMs,
+                              unsigned long loopMs, int halfW = KIDS_COL_W / 2) {
     unsigned n = c.hours;
     unsigned long hourMs = loopMs / n;
     if (hourMs < KIDS_TIMELAPSE_MIN_HOUR_MS) hourMs = KIDS_TIMELAPSE_MIN_HOUR_MS;
@@ -1514,7 +1524,7 @@ static void drawTimelapseWind(Adafruit_SSD1306 &d, int cx, const KidsColumn &c, 
     static const uint8_t LANE_Y[3] = { 22, 29, 36 }, LANE_LEN[3] = { 14, 18, 11 };
     static const uint16_t LANE_OFFSET[3] = { 0, 1050, 520 };
     static const int8_t CURL[6][2] = { {0, -4}, {1, -4}, {2, -3}, {2, -2}, {2, -1}, {1, 0} };   // up and back
-    int xmin = cx - KIDS_COL_W / 2, xmax = cx + KIDS_COL_W / 2 - 1;
+    int xmin = cx - halfW, xmax = cx + halfW - 1;
     for (int k = 0; k < 3; k++) {
         long t = (long)elapsedMs - LANE_OFFSET[k];
         if (t < 0) continue;
@@ -1523,7 +1533,7 @@ static void drawTimelapseWind(Adafruit_SSD1306 &d, int cx, const KidsColumn &c, 
         unsigned hourAtLaunch = (unsigned)(((unsigned long)(launch + LANE_OFFSET[k]) % (hourMs * n)) / hourMs);
         if (c.hourWeather[hourAtLaunch] != KIDS_WEATHER_WIND) continue;
         int len = LANE_LEN[k], y = LANE_Y[k];
-        int end = xmin - 3 + (int)((t - launch) * (KIDS_COL_W + len + 6) / travelMs);   // the head, curl and all
+        int end = xmin - 3 + (int)((t - launch) * (halfW * 2 + len + 6) / travelMs);   // the head, curl and all
         // A thin black edge first, so the gust shows over a cloud or the sun too
         for (int pass = 0; pass < 2; pass++) {
             uint16_t col = pass == 0 ? SSD1306_BLACK : SSD1306_WHITE;
@@ -1625,7 +1635,8 @@ static void drawBed(Adafruit_SSD1306 &d, int bx, int by) {
 // The night: no outfit, the moon next to a sleeping "z Z" (the clothes screen's column, or big: the village)
 static void drawSleeping(Adafruit_SSD1306 &d, int cx, bool big = false) {
     int k = big ? 2 : 1;
-    drawSmallMoon(d, big ? cx - 10 : cx - 4, big ? 32 : 30, 10 * k);
+    ScaledCanvas sc = unscaled(d);
+    drawSmallMoon(sc, big ? cx - 10 : cx - 4, big ? 32 : 30, 10 * k);
     d.setTextSize(k);
     d.setCursor(cx + 6 * k, big ? 8 : 22);
     d.print('z');
@@ -1659,11 +1670,12 @@ void renderKidsDayStrip(Adafruit_SSD1306 &d, const KidsColumn* cols, size_t coun
             char num[8];
             snprintf(num, sizeof(num), "%d", c.temp);
             int w = (int)strlen(num) * 12 - 2;
+            ScaledCanvas sc = unscaled(d);
             if (c.hours > 0 && loopMs > 0) {
-                drawTimelapse(d, cx, c, elapsedMs, loopMs, cx - w / 2, cx - w / 2 + w - 1);
-                drawTimelapseWind(d, cx, c, elapsedMs, loopMs);
+                drawTimelapse(sc, cx, c, elapsedMs, loopMs, cx - w / 2, cx - w / 2 + w - 1);
+                drawTimelapseWind(sc, cx, c, elapsedMs, loopMs);
             }
-            else drawSmallWeather(d, cx, c.weather, c.light, c.precip, frame, cx - w / 2, cx - w / 2 + w - 1);
+            else drawSmallWeather(sc, cx, c.weather, c.light, c.precip, frame, cx - w / 2, cx - w / 2 + w - 1);
             d.setTextSize(2);
             d.setCursor(cx - w / 2, 45);
             d.print(num);
@@ -1736,7 +1748,8 @@ static void drawPumpkin(Adafruit_SSD1306 &d, int cx) {
     d.fillTriangle(cx + 11, 51, cx + 15, 48, cx + 11, 54, SSD1306_BLACK);
     d.fillRect(cx - 5, 51, 3, 2, SSD1306_WHITE);
     d.fillRect(cx + 3, 53, 3, 2, SSD1306_WHITE);
-    fillQuad(d, cx - 2, 30, cx + 2, 30, cx + 5, 22, cx + 2, 21);          // stem
+    ScaledCanvas sc = unscaled(d);
+    fillQuad(sc, cx - 2, 30, cx + 2, 30, cx + 5, 22, cx + 2, 21);          // stem
     d.drawCircleHelper(cx + 9, 26, 4, 1 | 2, SSD1306_WHITE);              // curly tendril
 }
 
@@ -1863,19 +1876,30 @@ void renderKidsCountdown(Adafruit_SSD1306 &d, const KidsCountdown &c, unsigned l
     }
 }
 
+static const char* const CLOCK_DAYS[2][7] = {
+    { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" },
+    { "zo", "ma", "di", "wo", "do", "vr", "za" }
+};
+static const char* const CLOCK_MONTHS[2][12] = {
+    { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" },
+    { "jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec" }
+};
+
+static void printAlignedText(Adafruit_SSD1306 &d, int cx, int y, int size, const char* text) {
+    int w = (int)strlen(text) * 6 * size - size;
+    d.setTextSize(size);
+    d.setCursor(constrain(cx - w / 2, 0, 127), y);
+    d.print(text);
+}
+
 // Clock screen: HH:MM in large type, weekday and date below, year at the bottom
 void renderClockView(Adafruit_SSD1306 &display, bool timeValid, int hour, int minute, bool colon,
                      int weekday, int day, int month, int year, bool nl) {
-    static const char* const DAYS_EN[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-    static const char* const DAYS_NL[7] = { "zo", "ma", "di", "wo", "do", "vr", "za" };
-    static const char* const MONTHS_EN[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    static const char* const MONTHS_NL[12] = { "jan", "feb", "mrt", "apr", "mei", "jun",
-                                               "jul", "aug", "sep", "okt", "nov", "dec" };
-    const char* const *DAYS = nl ? DAYS_NL : DAYS_EN;
-    const char* const *MONTHS = nl ? MONTHS_NL : MONTHS_EN;
+    const char* const *DAYS = CLOCK_DAYS[nl ? 1 : 0];
+    const char* const *MONTHS = CLOCK_MONTHS[nl ? 1 : 0];
     display.clearDisplay();
     display.setTextColor(SSD1306_WHITE);
+    display.setTextWrap(false);
 
     if (!timeValid) {
         display.setTextSize(1);
@@ -1892,16 +1916,266 @@ void renderClockView(Adafruit_SSD1306 &display, bool timeValid, int hour, int mi
     display.setCursor((128 - ((int)strlen(buf) * 18 - 3)) / 2, 6);
     display.print(buf);
 
-    display.setTextSize(2);                         // 12 px per character
-    snprintf(buf, sizeof(buf), "%s %d %s", DAYS[weekday % 7], day, MONTHS[(month + 11) % 12]);
-    int w = (int)strlen(buf) * 12 - 2;
-    display.setCursor((128 - w) / 2, 37);
-    display.print(buf);
+    snprintf(buf, sizeof(buf), "%s %d %s", DAYS[((weekday % 7) + 7) % 7], day, MONTHS[(((month - 1) % 12) + 12) % 12]);
+    printAlignedText(display, 64, 37, 2, buf);
 
-    display.setTextSize(1);
     snprintf(buf, sizeof(buf), "%d", year);
-    display.setCursor((128 - ((int)strlen(buf) * 6 - 1)) / 2, 56);
-    display.print(buf);
+    printAlignedText(display, 64, 56, 1, buf);
+}
+
+// Bold 7-segment rounded-block digit for spanned multi-device clocks
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void drawBigDigit(Adafruit_SSD1306 &d, int x, int y, int w, int h, int thick, int digit) {
+    if (digit < 0 || digit > 9) return;
+    static const uint8_t SEG[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+    static const uint8_t HM[3] = { 0x01, 0x40, 0x08 };
+    static const uint8_t VM[4] = { 0x20, 0x02, 0x10, 0x04 };
+    uint8_t mask = SEG[digit];
+    int r = thick / 3;
+    if (r < 1) r = 1;
+    int midY = y + (h - thick) / 2;
+    int topH = midY + thick - y - 2;
+    int botY = midY + 1;
+    int botH = y + h - 1 - botY;
+    for (uint8_t i = 0; i < 3; i++) {
+        if (mask & HM[i]) {
+            int hy = i == 0 ? y : (i == 1 ? midY : y + h - thick);
+            d.fillRoundRect(x + 1, hy, w - 2, thick, r, SSD1306_WHITE);
+        }
+    }
+    for (uint8_t i = 0; i < 4; i++) {
+        if (mask & VM[i]) {
+            int vx = (i & 1) ? (x + w - thick) : x;
+            int vy = i < 2 ? (y + 1) : botY;
+            int vh = i < 2 ? topH : botH;
+            d.fillRoundRect(vx, vy, thick, vh, r, SSD1306_WHITE);
+        }
+    }
+}
+
+static void drawBigPair(Adafruit_SSD1306 &d, int x, int y, int w, int h, int thick, int val) {
+    drawBigDigit(d, x, y, w, h, thick, val / 10);
+    drawBigDigit(d, x + w + 8, y, w, h, thick, val % 10);
+}
+
+static void drawColonDots(Adafruit_SSD1306 &d, int cx, int y1, int y2, int r) {
+    d.fillCircle(cx, y1, r, SSD1306_WHITE);
+    d.fillCircle(cx, y2, r, SSD1306_WHITE);
+}
+
+void renderSpanClockTile(Adafruit_SSD1306 &d, uint8_t slot, uint8_t count, bool timeValid,
+                         int hour, int minute, int second, bool colon,
+                         int weekday, int day, int month, int year, bool nl) {
+    uint8_t kind = spanClockTileKind(slot, count);
+    if (kind == SPAN_TILE_FULL_CLOCK) {
+        renderClockView(d, timeValid, hour, minute, colon, weekday, day, month, year, nl);
+        return;
+    }
+    d.clearDisplay();
+    d.setTextColor(SSD1306_WHITE);
+    d.setTextWrap(false);
+    if (!timeValid) {
+        if (slot == 0) renderClockView(d, false, hour, minute, colon, weekday, day, month, year, nl);
+        else printAlignedText(d, 64, 21, 3, "--");
+        return;
+    }
+
+    const char* const *DAYS = CLOCK_DAYS[nl ? 1 : 0];
+    const char* const *MONTHS = CLOCK_MONTHS[nl ? 1 : 0];
+    int wd = ((weekday % 7) + 7) % 7;
+    int mo = (((month - 1) % 12) + 12) % 12;
+    int hh = ((hour % 24) + 24) % 24;
+    int mm = ((minute % 60) + 60) % 60;
+    int ss = ((second % 60) + 60) % 60;
+    char buf[24];
+
+    switch (kind) {
+    case SPAN_TILE_HH_DATE:
+        drawBigPair(d, 10, 2, 46, 42, 7, hh);
+        if (colon) drawColonDots(d, 121, 15, 31, 3);
+        snprintf(buf, sizeof(buf), "%s %d", DAYS[wd], day);
+        printAlignedText(d, 64, 50, 2, buf);
+        break;
+    case SPAN_TILE_MM_DATE:
+        drawBigPair(d, 14, 2, 46, 42, 7, mm);
+        snprintf(buf, sizeof(buf), "%s %d", MONTHS[mo], year);
+        printAlignedText(d, 64, 50, 2, buf);
+        break;
+    case SPAN_TILE_HH:
+        drawBigPair(d, 14, 4, 46, 56, 8, hh);
+        break;
+    case SPAN_TILE_MM_COLON:
+        if (colon) drawColonDots(d, 6, 20, 44, 3);
+        drawBigPair(d, 18, 4, 46, 56, 8, mm);
+        break;
+    case SPAN_TILE_DATE:
+        printAlignedText(d, 64, 4, 2, DAYS[wd]);
+        snprintf(buf, sizeof(buf), "%d %s", day, MONTHS[mo]);
+        printAlignedText(d, 64, 25, 2, buf);
+        snprintf(buf, sizeof(buf), "%d", year);
+        printAlignedText(d, 64, 46, 2, buf);
+        break;
+    case SPAN_TILE_COLON_DATE:
+        if (colon) drawColonDots(d, 64, 11, 29, 5);
+        snprintf(buf, sizeof(buf), "%s %d %s", DAYS[wd], day, MONTHS[mo]);
+        printAlignedText(d, 64, 46, strlen(buf) <= 10 ? 2 : 1, buf);
+        break;
+    case SPAN_TILE_H2_COLON:
+        drawBigDigit(d, 26, 3, 56, 58, 9, hh % 10);
+        if (colon) drawColonDots(d, 114, 20, 44, 4);
+        break;
+    case SPAN_TILE_M2_COLON:
+        drawBigDigit(d, 26, 3, 56, 58, 9, mm % 10);
+        if (colon) drawColonDots(d, 114, 20, 44, 4);
+        break;
+    default: {
+        int dig = kind == SPAN_TILE_H1 ? hh / 10
+                : kind == SPAN_TILE_H2 ? hh % 10
+                : kind == SPAN_TILE_M1 ? mm / 10
+                : kind == SPAN_TILE_M2 ? mm % 10
+                : kind == SPAN_TILE_S1 ? ss / 10 : ss % 10;
+        drawBigDigit(d, 34, 3, 60, 58, 10, dig);
+        break;
+    }
+    }
+}
+
+void renderSpanWeatherTile(Adafruit_SSD1306 &d, const KidsColumn &col, bool isNow, bool afterSleep,
+                           unsigned long elapsedMs, unsigned long loopMs) {
+    d.clearDisplay();
+    d.setTextColor(SSD1306_WHITE);
+    d.setTextWrap(false);
+
+    if (afterSleep) {
+        for (int y = 13; y < 64; y += 3) d.drawPixel(1, y, SSD1306_WHITE);
+        drawBed(d, 4, 4);
+    }
+
+    drawPartSymbol(d, 102, col.part, 9);
+    if (!col.valid) {
+        d.setTextSize(3);
+        d.setCursor(32, 22);
+        d.print('?');
+    } else {
+        ScaledCanvas sc{ d, 1.6f, 2, -17 };
+        if (col.hours > 0 && loopMs > 0) {
+            drawTimelapse(sc, 24, col, elapsedMs, loopMs, 10, 38, 22, 48);
+            drawTimelapseWind(sc, 24, col, elapsedMs, loopMs, 22);
+        } else {
+            unsigned long frame = elapsedMs / RAIN_FRAME_INTERVAL;
+            drawSmallWeather(sc, 24, col.weather, col.light, col.precip, frame, 10, 38, 2, 45, 48);
+        }
+
+        char num[8];
+        snprintf(num, sizeof(num), "%d", col.temp);
+        int len = (int)strlen(num);
+        int size = len >= 3 ? 2 : 3;
+        int tw = len * 6 * size - size;
+        int tx = 102 - (tw + 6) / 2;
+        int ty = size == 3 ? 25 : 29;
+        d.setTextSize(size);
+        d.setCursor(tx, ty);
+        d.print(num);
+        d.drawCircle(tx + tw + 3, ty + 3, 2, SSD1306_WHITE);
+    }
+
+    if (isNow) {
+        for (int j = -1; j <= 1; j++) d.fillRect(102 + j * 6 - 1, 60, 2, 2, SSD1306_WHITE);
+    }
+}
+
+void renderSpanBothTile(Adafruit_SSD1306 &d, uint8_t slot, uint8_t count, bool timeValid,
+                        int hour, int minute, int second, bool colon,
+                        int weekday, int day, int month, int year, bool nl,
+                        const KidsColumn* cols, const bool* isNow, const bool* afterSleep, size_t colCount,
+                        unsigned long elapsedMs, unsigned long loopMs) {
+    uint8_t clkCount = spanBothClockCount(count);
+    if (clkCount == 0) {
+        const char* const *DAYS = CLOCK_DAYS[nl ? 1 : 0];
+        const char* const *MONTHS = CLOCK_MONTHS[nl ? 1 : 0];
+        d.clearDisplay();
+        d.setTextColor(SSD1306_WHITE);
+        d.setTextWrap(false);
+        if (timeValid) {
+            char buf[20];
+            snprintf(buf, sizeof(buf), colon ? "%02d:%02d" : "%02d %02d", ((hour % 24) + 24) % 24, ((minute % 60) + 60) % 60);
+            d.setTextSize(2);
+            d.setCursor(2, 10);
+            d.print(buf);
+            snprintf(buf, sizeof(buf), "%s %d %s", DAYS[((weekday % 7) + 7) % 7], day, MONTHS[(((month - 1) % 12) + 12) % 12]);
+            int lw = (int)strlen(buf) * 6 - 1;
+            d.setTextSize(1);
+            d.setCursor(max(0, 32 - lw / 2), 36);
+            d.print(buf);
+            snprintf(buf, sizeof(buf), "%d", year);
+            lw = (int)strlen(buf) * 6 - 1;
+            d.setCursor(max(0, 32 - lw / 2), 49);
+            d.print(buf);
+        } else {
+            d.setTextSize(2);
+            d.setCursor(2, 24);
+            d.print("--:--");
+        }
+        d.drawFastVLine(64, 0, 64, SSD1306_WHITE);
+        if (colCount > 0 && cols[0].valid) {
+            const KidsColumn& c = cols[0];
+            drawPartSymbol(d, 96, c.part, 7);
+            char num[8];
+            snprintf(num, sizeof(num), "%d", c.temp);
+            int w = (int)strlen(num) * 12 - 2;
+            int tx = 96 - (w + 6) / 2;
+            ScaledCanvas sc = unscaled(d);
+            if (c.hours > 0 && loopMs > 0) {
+                drawTimelapse(sc, 96, c, elapsedMs, loopMs, tx, tx + w - 1);
+                drawTimelapseWind(sc, 96, c, elapsedMs, loopMs);
+            } else {
+                drawSmallWeather(sc, 96, c.weather, c.light, c.precip, elapsedMs / RAIN_FRAME_INTERVAL,
+                                 tx, tx + w - 1, 66, 127);
+            }
+            d.setTextSize(2);
+            d.setCursor(tx, 46);
+            d.print(num);
+            d.drawCircle(tx + w + 3, 48, 2, SSD1306_WHITE);
+        } else {
+            d.setTextSize(2);
+            d.setCursor(91, 26);
+            d.print('?');
+        }
+        return;
+    }
+
+    if (slot < clkCount) {
+        renderSpanClockTile(d, slot, clkCount, timeValid, hour, minute, second, colon,
+                            weekday, day, month, year, nl);
+        return;
+    }
+    uint8_t wIdx = slot - clkCount;
+    if (wIdx < colCount) {
+        renderSpanWeatherTile(d, cols[wIdx], isNow ? isNow[wIdx] : false, afterSleep ? afterSleep[wIdx] : false,
+                              elapsedMs, loopMs);
+    } else {
+        KidsColumn empty = {};
+        renderSpanWeatherTile(d, empty, false, false, elapsedMs, loopMs);
+    }
+}
+
+void renderIdentifyView(Adafruit_SSD1306 &d, uint8_t slotNum, const char* name) {
+    d.clearDisplay();
+    d.setTextColor(SSD1306_WHITE);
+    d.setTextWrap(false);
+    d.drawRect(0, 0, 128, 64, SSD1306_WHITE);
+    d.drawRect(2, 2, 124, 60, SSD1306_WHITE);
+    char label[8];
+    if (slotNum > 0 && slotNum <= MULTI_MAX_DEVICES) snprintf(label, sizeof(label), "#%u", slotNum);
+    else snprintf(label, sizeof(label), "ID");
+    printAlignedText(d, 64, 10, 4, label);
+    if (name && name[0]) {
+        char shortName[20];
+        snprintf(shortName, sizeof(shortName), "%.19s", name);
+        printAlignedText(d, 64, 48, 1, shortName);
+    }
 }
 
 
@@ -1926,7 +2200,8 @@ void renderKidsVillageView(Adafruit_SSD1306 &d, const KidsColumn &now, bool hasO
     d.clearDisplay();
     if (hasOutfit && now.part == KIDS_PART_NIGHT) drawSleeping(d, 32, true);   // bedtime: nothing to wear
     else if (hasOutfit && now.valid) {
-        drawOutfit(d, 4, now.outfit);   // the outfits are 56x64: the whole left half
+        ScaledCanvas sc = unscaled(d);
+        drawOutfit(sc, 4, now.outfit);   // the outfits are 56x64: the whole left half
         if (now.umbrella) drawUmbrella(d, 55, 1);
     }
     d.drawLine(64, 0, 64, 63, SSD1306_WHITE);
@@ -2115,8 +2390,9 @@ void renderSolarView(Adafruit_SSD1306 &d, const EnergyData &e, int hourNow, bool
     d.setTextWrap(false);
     d.setTextColor(SSD1306_WHITE);
     d.cp437(true);
-    if (night) drawSmallMoon(d, 9, 9, 6);
-    else drawSmallSun(d, 9, 9, 5);
+    ScaledCanvas sc = unscaled(d);
+    if (night) drawSmallMoon(sc, 9, 9, 6);
+    else drawSmallSun(sc, 9, 9, 5);
     // Now: a big number, its unit small after it
     char b[24];
     int32_t w = e.pvPowerW;
@@ -2166,7 +2442,8 @@ void renderEnergyFlowView(Adafruit_SSD1306 &d, const EnergyData &e, unsigned lon
     d.setTextWrap(false);
     d.setTextColor(SSD1306_WHITE);
     char b[24];
-    drawSmallSun(d, 14, 12, 6);
+    ScaledCanvas sc = unscaled(d);
+    drawSmallSun(sc, 14, 12, 6);
     drawHouse(d, 64, 2);
     drawPylon(d, 113, 2, true);
     if (e.pvPowerW != ENERGY_NONE && e.pvPowerW > 0) energyFlowDots(d, 28, 50, 12, frame);
@@ -2191,7 +2468,7 @@ void renderEnergyFlowView(Adafruit_SSD1306 &d, const EnergyData &e, unsigned lon
         }
     } else if (e.pvTodayWh != ENERGY_NONE) {
         // No heat pump: what the panels made today
-        drawSmallSun(d, 11, 52, 4);
+        drawSmallSun(sc, 11, 52, 4);
         snprintf(b, sizeof(b), "%ld.%ld", (long)(e.pvTodayWh / 1000), (long)((e.pvTodayWh % 1000) / 100));
         energyText(d, 30, 46, 2, b);
         energyText(d, 30 + energyTextWidth(b, 2) + 3, 53, 1, nl ? "kWh vandaag" : "kWh today");
@@ -2204,7 +2481,7 @@ void renderEnergyMissingView(Adafruit_SSD1306 &d, int screen, const char* line1,
     d.setTextWrap(false);
     d.setTextColor(SSD1306_WHITE);
     if (screen == SCREEN_HEATPUMP) drawOutdoorUnit(d, 46, 2, 1, false);
-    else if (screen == SCREEN_SOLAR) drawSmallSun(d, 64, 14, 8);
+    else if (screen == SCREEN_SOLAR) { ScaledCanvas sc = unscaled(d); drawSmallSun(sc, 64, 14, 8); }
     else drawHouse(d, 64, 6);
     energyText(d, 64, 40, 1, line1, 2);
     energyText(d, 64, 52, 1, line2, 2);
