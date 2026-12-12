@@ -454,6 +454,39 @@ static void energyScreens() {
 }
 
 static void multiScreens() {
+    // Check that every spanned numeral 0-9 renders solidly and remains distinct from every other digit
+    uint8_t digitBuf[10][64][128];
+    for (int dig = 0; dig < 10; dig++) {
+        renderSpanClockTile(d, 3, 4, true, 0, dig, 0, false, 4, 15, 10, 2026, false);
+        int lit = 0;
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 128; x++) {
+                digitBuf[dig][y][x] = d.px[y][x];
+                if (d.px[y][x]) lit++;
+            }
+        }
+        assert(lit > 400);
+        for (int prev = 0; prev < dig; prev++) {
+            int diff = 0;
+            for (int y = 0; y < 64; y++) {
+                for (int x = 0; x < 128; x++) {
+                    if (digitBuf[dig][y][x] != digitBuf[prev][y][x]) diff++;
+                }
+            }
+            assert(diff > 100);
+        }
+    }
+    // Check 2-tile clock clearance between digits, colon, and date row across all 24 hours
+    for (int hh = 0; hh < 24; hh++) {
+        renderSpanClockTile(d, 0, 2, true, hh, 45, 0, true, 4, 15, 10, 2026, false);
+        for (int y = 46; y <= 49; y++) {
+            for (int x = 0; x < 128; x++) assert(!d.px[y][x]);
+        }
+        for (int y = 0; y < 50; y++) {
+            for (int x = 104; x <= 113; x++) assert(!d.px[y][x]);
+        }
+    }
+
     // 4-device spanned clock: 08:45 with date across the two middle tiles
     for (uint8_t s = 0; s < 4; s++) {
         renderSpanClockTile(d, s, 4, true, 8, 45, 22, true, 4, 15, 10, 2026, false);
