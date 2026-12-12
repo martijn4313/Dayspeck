@@ -1066,7 +1066,7 @@ void renderReport() {
     renderReportView(display, reportLines, reportLineCount);
 }
 
-// Leaving the report while it is windy: the text blows away first, then the next screen shows
+// Leaving the report automatically (cycle, return home) while it is windy: the text blows away first, then the next screen shows
 static struct {
     bool      active;
     int       frame;
@@ -1115,7 +1115,8 @@ static void switchScreen(ScreenNav nav) {
     syncLeaderState(true);
 }
 
-static void showScreen(ScreenNav nav) {
+// blowAway: the report's text may blow away first; only for automatic changes, not for a touch
+static void showScreen(ScreenNav nav, bool blowAway = false) {
     if (reportBlow.active) {
         if (nav.list == reportBlow.next.list && nav.slot == reportBlow.next.slot) return;   // it is on its way there
         reportBlow.active = false;   // another touch: skip the rest of the animation
@@ -1125,7 +1126,7 @@ static void showScreen(ScreenNav nav) {
     // From the report on a windy day (gusts that show the wind picture), the text blows away first
     WeatherData w = getCurrentWeather();
     bool toOther = nav.list != state.screen.list || nav.slot != state.screen.slot;
-    if (currentScreen() == SCREEN_REPORT && toOther && state.weatherValid && !state.displayOff &&
+    if (blowAway && currentScreen() == SCREEN_REPORT && toOther && state.weatherValid && !state.displayOff &&
         reportLineCount > 0 && w.gustKmh > kidsLimits.windyGustKmh) {
         reportBlow.active = true;
         reportBlow.frame = 0;
@@ -1437,7 +1438,7 @@ static void cycleScreens() {
     }
     if (!intervalPassed(state.lastCycleMs, (unsigned long)displayCycleSeconds * 1000UL)) return;
     state.lastCycleMs = millis();
-    showScreen(screenNextTap(state.screen, screensTap, availableScreens()));
+    showScreen(screenNextTap(state.screen, screensTap, availableScreens()), true);
 }
 
 
@@ -1487,7 +1488,7 @@ void handleTouch() {
     bool home = state.screen.list == 0 && state.screen.slot == 0;
     if (!home && !demo.active && displayCycleSeconds == 0 && screensReturnSeconds > 0 &&
         intervalPassed(state.screenEnteredMs, (unsigned long)screensReturnSeconds * 1000UL)) {
-        showScreen(ScreenNav{ 0, 0 });
+        showScreen(ScreenNav{ 0, 0 }, true);
     }
 }
 
