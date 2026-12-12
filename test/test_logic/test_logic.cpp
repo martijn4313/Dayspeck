@@ -159,7 +159,13 @@ void test_screen_names() {
     TEST_ASSERT_EQUAL(SCREEN_VILLAGE, screenFromName("village"));
     TEST_ASSERT_EQUAL(SCREEN_RIDE_HOURS, screenFromName("rideHours"));
     TEST_ASSERT_EQUAL(SCREEN_CAT, screenFromName("cat"));
+    TEST_ASSERT_EQUAL(SCREEN_SPAN_CLOCK, screenFromName("spanClock"));
+    TEST_ASSERT_EQUAL(SCREEN_SPAN_WEATHER, screenFromName("spanWeather"));
+    TEST_ASSERT_EQUAL(SCREEN_SPAN_BOTH, screenFromName("spanBoth"));
     TEST_ASSERT_TRUE(screenAlwaysAvailable(SCREEN_VILLAGE));   // it can be the home screen
+    TEST_ASSERT_TRUE(screenAlwaysAvailable(SCREEN_SPAN_CLOCK));
+    TEST_ASSERT_TRUE(screenAlwaysAvailable(SCREEN_SPAN_WEATHER));
+    TEST_ASSERT_TRUE(screenAlwaysAvailable(SCREEN_SPAN_BOTH));
     TEST_ASSERT_EQUAL(-1, screenFromName(nullptr));
 }
 
@@ -167,6 +173,7 @@ void test_screen_lists_valid() {
     ScreenList none = {};
     TEST_ASSERT_TRUE(screenListsValid(list({ SCREEN_RIDE, SCREEN_RIDE_OTHER }), list({ SCREEN_WEEK, SCREEN_CLOCK })));
     TEST_ASSERT_TRUE(screenListsValid(list({ SCREEN_WEATHER }), none));
+    TEST_ASSERT_TRUE(screenListsValid(list({ SCREEN_SPAN_BOTH, SCREEN_SPAN_CLOCK, SCREEN_SPAN_WEATHER }), none));
     TEST_ASSERT_FALSE(screenListsValid(none, none));                                    // no home screen
     TEST_ASSERT_FALSE(screenListsValid(list({ SCREEN_CLOCK, SCREEN_RIDE }), none));      // home may disappear
     TEST_ASSERT_FALSE(screenListsValid(list({ SCREEN_COUNTDOWN }), none));
@@ -176,7 +183,7 @@ void test_screen_lists_valid() {
 void test_screen_tap_steps_and_skips() {
     ScreenList tap = list({ SCREEN_WEATHER, SCREEN_CLOTHES, SCREEN_COUNTDOWN });
     ScreenList hold = {};
-    uint16_t all = 0xFFFF, noCountdown = (uint16_t)~(1u << SCREEN_COUNTDOWN);
+    uint32_t all = 0xFFFFFFFFu, noCountdown = ~((uint32_t)1 << SCREEN_COUNTDOWN);
     ScreenNav n = { 0, 0 };
     n = screenNextTap(n, tap, all);
     TEST_ASSERT_EQUAL(SCREEN_CLOTHES, screenAt(n, tap, hold));
@@ -188,12 +195,19 @@ void test_screen_tap_steps_and_skips() {
     TEST_ASSERT_EQUAL(SCREEN_WEATHER, screenAt(n, tap, hold));             // the countdown is skipped
     n = screenNextTap(ScreenNav{ 0, 0 }, list({ SCREEN_RIDE }), all);
     TEST_ASSERT_EQUAL(0, n.slot);                                          // one screen: stays home
+
+    // IDs >= 16 require a 32-bit availability mask
+    ScreenList spanTap = list({ SCREEN_SPAN_BOTH, SCREEN_SPAN_CLOCK, SCREEN_SPAN_WEATHER });
+    n = screenNextTap(ScreenNav{ 0, 0 }, spanTap, all);
+    TEST_ASSERT_EQUAL(SCREEN_SPAN_CLOCK, screenAt(n, spanTap, hold));
+    n = screenNextTap(n, spanTap, all);
+    TEST_ASSERT_EQUAL(SCREEN_SPAN_WEATHER, screenAt(n, spanTap, hold));
 }
 
 void test_screen_hold_list() {
     ScreenList tap = list({ SCREEN_RIDE, SCREEN_RIDE_OTHER });
     ScreenList hold = list({ SCREEN_WEEK, SCREEN_HOURS, SCREEN_CLOCK });
-    uint16_t all = 0xFFFF, noClock = (uint16_t)~(1u << SCREEN_CLOCK);
+    uint32_t all = 0xFFFFFFFFu, noClock = ~((uint32_t)1 << SCREEN_CLOCK);
     ScreenNav n = { 0, 1 };                                                // the other day
     n = screenNextHold(n, tap, hold, all);
     TEST_ASSERT_EQUAL(SCREEN_WEEK, screenAt(n, tap, hold));
@@ -1197,6 +1211,59 @@ static void test_energy() {
     TEST_ASSERT_TRUE(screenAlwaysAvailable(SCREEN_HEATPUMP));   // without an address it says so: it can be home
 }
 
+void test_span_layouts() {
+    TEST_ASSERT_EQUAL(SPAN_TILE_FULL_CLOCK, spanClockTileKind(0, 1));
+    TEST_ASSERT_EQUAL(SPAN_TILE_FULL_CLOCK, spanClockTileKind(0, 0));
+    TEST_ASSERT_EQUAL(SPAN_TILE_FULL_CLOCK, spanClockTileKind(4, 4));  // out of bounds fallback
+
+    TEST_ASSERT_EQUAL(SPAN_TILE_HH_DATE, spanClockTileKind(0, 2));
+    TEST_ASSERT_EQUAL(SPAN_TILE_MM_DATE, spanClockTileKind(1, 2));
+
+    TEST_ASSERT_EQUAL(SPAN_TILE_HH, spanClockTileKind(0, 3));
+    TEST_ASSERT_EQUAL(SPAN_TILE_MM_COLON, spanClockTileKind(1, 3));
+    TEST_ASSERT_EQUAL(SPAN_TILE_DATE, spanClockTileKind(2, 3));
+
+    TEST_ASSERT_EQUAL(SPAN_TILE_H1, spanClockTileKind(0, 4));
+    TEST_ASSERT_EQUAL(SPAN_TILE_H2_COLON, spanClockTileKind(1, 4));
+    TEST_ASSERT_EQUAL(SPAN_TILE_M1, spanClockTileKind(2, 4));
+    TEST_ASSERT_EQUAL(SPAN_TILE_M2, spanClockTileKind(3, 4));
+
+    TEST_ASSERT_EQUAL(SPAN_TILE_H1, spanClockTileKind(0, 5));
+    TEST_ASSERT_EQUAL(SPAN_TILE_H2, spanClockTileKind(1, 5));
+    TEST_ASSERT_EQUAL(SPAN_TILE_COLON_DATE, spanClockTileKind(2, 5));
+    TEST_ASSERT_EQUAL(SPAN_TILE_M1, spanClockTileKind(3, 5));
+    TEST_ASSERT_EQUAL(SPAN_TILE_M2, spanClockTileKind(4, 5));
+
+    TEST_ASSERT_EQUAL(SPAN_TILE_H1, spanClockTileKind(0, 6));
+    TEST_ASSERT_EQUAL(SPAN_TILE_H2_COLON, spanClockTileKind(1, 6));
+    TEST_ASSERT_EQUAL(SPAN_TILE_M1, spanClockTileKind(2, 6));
+    TEST_ASSERT_EQUAL(SPAN_TILE_M2_COLON, spanClockTileKind(3, 6));
+    TEST_ASSERT_EQUAL(SPAN_TILE_S1, spanClockTileKind(4, 6));
+    TEST_ASSERT_EQUAL(SPAN_TILE_S2, spanClockTileKind(5, 6));
+
+    TEST_ASSERT_EQUAL(0, spanBothClockCount(1));
+    TEST_ASSERT_EQUAL(1, spanBothClockCount(2));
+    TEST_ASSERT_EQUAL(1, spanBothClockCount(3));
+    TEST_ASSERT_EQUAL(2, spanBothClockCount(4));
+    TEST_ASSERT_EQUAL(2, spanBothClockCount(5));
+    TEST_ASSERT_EQUAL(2, spanBothClockCount(6));
+}
+
+void test_day_parts_six_devices() {
+    int h[56];
+    hoursFrom(23, h, 56);
+    KidsPart p[MULTI_MAX_DEVICES];
+    TEST_ASSERT_EQUAL(6, kidsDayParts(h, 56, p, MULTI_MAX_DEVICES, 18, false));
+    TEST_ASSERT_EQUAL(KIDS_PART_MORNING, p[0].part);
+    TEST_ASSERT_TRUE(p[0].afterSleep);
+    TEST_ASSERT_EQUAL(KIDS_PART_AFTERNOON, p[1].part);
+    TEST_ASSERT_EQUAL(KIDS_PART_DINNER, p[2].part);
+    TEST_ASSERT_EQUAL(KIDS_PART_MORNING, p[3].part);
+    TEST_ASSERT_TRUE(p[3].afterSleep);
+    TEST_ASSERT_EQUAL(KIDS_PART_AFTERNOON, p[4].part);
+    TEST_ASSERT_EQUAL(KIDS_PART_DINNER, p[5].part);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_rate_ride_good);
@@ -1263,5 +1330,7 @@ int main(int, char**) {
     RUN_TEST(test_weather_report_needs_the_day);
     RUN_TEST(test_wrap_report);
     RUN_TEST(test_energy);
+    RUN_TEST(test_span_layouts);
+    RUN_TEST(test_day_parts_six_devices);
     return UNITY_END();
 }

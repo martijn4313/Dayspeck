@@ -22,7 +22,8 @@
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
 #include "energy.h"
-#include <functional>
+#include "multi.h"
+#include "json_io.h"
 #include <stdlib.h>
 #include <vector>
 
@@ -49,12 +50,28 @@ static unsigned long authLockUntilMs = 0;
 // Helpers
 // ---------------------------------------------------------------------------
 
-static void sendMessage(int code, const char* message) {
+DeserializationError parseJsonText(JsonDocument& doc, const String& text) {
+    return deserializeJson(doc, text.c_str(), text.length());
+}
+
+size_t formatJsonText(const JsonDocument& doc, String& out) {
+    return serializeJson(doc, out);
+}
+
+static __attribute__((noinline)) void sendJson(int code, const JsonDocument& doc) {
+    String output;
+    formatJsonText(doc, output);
+    server.send(code, "application/json", output);
+}
+
+static JsonObject ensureObj(JsonDocument& doc, const char* key) {
+    return doc[key].is<JsonObject>() ? doc[key].as<JsonObject>() : doc[key].to<JsonObject>();
+}
+
+static __attribute__((noinline)) void sendMessage(int code, const char* message) {
     JsonDocument doc;
     doc["message"] = message;
-    String output;
-    serializeJson(doc, output);
-    server.send(code, "application/json", output);
+    sendJson(code, doc);
 }
 
 static void sendMessage(int code, const String& message) {
@@ -123,13 +140,12 @@ static bool argFloat(const char* name, float lo, float hi, float& out) {
 
 // Read-modify-write config.json. Writes to a temp file first so that power loss during the
 // save cannot leave a truncated config (loadConfig() recovers config.tmp if needed).
-static bool updateConfig(const std::function<void(JsonDocument&)>& mutate) {
-    JsonDocument doc;
+static __attribute__((noinline)) void beginConfigUpdate(JsonDocument& doc) {
     File file = LittleFS.open("/config.json", "r");
     if (file) {
-        bool unreadable = (bool)deserializeJson(doc, file);
+        String raw = file.readString();
         file.close();
-        if (unreadable) {
+        if (parseJsonText(doc, raw)) {
             // Keep the broken file for recovery instead of silently destroying it
             doc.clear();
             LittleFS.remove("/config.bad");
@@ -137,13 +153,15 @@ static bool updateConfig(const std::function<void(JsonDocument&)>& mutate) {
             logMessage("config.json unreadable, saved as config.bad");
         }
     }
+}
 
-    mutate(doc);
+static __attribute__((noinline)) bool finishConfigUpdate(JsonDocument& doc) {
     doc["version"] = CONFIG_VERSION;
-
+    String json;
+    size_t written = formatJsonText(doc, json);
     File out = LittleFS.open("/config.tmp", "w");
     if (!out) return false;
-    size_t written = serializeJson(doc, out);
+    if (written > 0) written = out.write((const uint8_t*)json.c_str(), json.length());
     out.close();
     if (written == 0) {
         LittleFS.remove("/config.tmp");
@@ -151,6 +169,14 @@ static bool updateConfig(const std::function<void(JsonDocument&)>& mutate) {
     }
     LittleFS.remove("/config.json");
     return LittleFS.rename("/config.tmp", "/config.json");
+}
+
+template <typename Fn>
+static bool updateConfig(Fn&& mutate) {
+    JsonDocument doc;
+    beginConfigUpdate(doc);
+    mutate(doc);
+    return finishConfigUpdate(doc);
 }
 
 static bool validUrl(const String& url) {
@@ -179,9 +205,7 @@ static void handleApiToken() {
     doc["token"] = csrfToken;
     doc["otaPath"] = otaPath;
     doc["defaultPassword"] = adminPasswordIsDefault();
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiStatus() {
@@ -261,24 +285,29 @@ static void handleApiStatus() {
     display["quietEnd"] = quietEndHr;
 
     WeatherData current = getCurrentWeather();
-    doc["current"]["tempC"] = current.tempC;
-    doc["current"]["windKmh"] = current.windKmh;
-    doc["current"]["precipMm"] = current.precipMm;
+    JsonObject cur = doc["current"].to<JsonObject>();
+    cur["tempC"] = current.tempC;
+    cur["windKmh"] = current.windKmh;
+    cur["precipMm"] = current.precipMm;
 
-    doc["wifi"]["connected"] = state.wifiConnected;
-    doc["wifi"]["signalStrength"] = state.wifiSignal;
-    doc["wifi"]["ssid"] = wifiSsid;
-    doc["wifi"]["passwordSet"] = wifiPassword.length() > 0;   // the password itself is never sent
-    doc["wifi"]["hostname"] = deviceName;
+    JsonObject wifi = doc["wifi"].to<JsonObject>();
+    wifi["connected"] = state.wifiConnected;
+    wifi["signalStrength"] = state.wifiSignal;
+    wifi["ssid"] = wifiSsid;
+    wifi["passwordSet"] = wifiPassword.length() > 0;   // the password itself is never sent
+    wifi["hostname"] = deviceName;
 
-    doc["energy"]["url"] = energyUrl;
-    doc["energy"]["ok"] = energyFresh();
-    if (energyFresh()) doc["energy"]["ageS"] = energyAgeMs() / 1000;
-    doc["energy"]["error"] = energyLastError();
-    doc["weatherApi"]["url"] = weatherApiUrl;
-    doc["weatherApi"]["model"] = weatherModel;
-    doc["weatherApi"]["units"] = weatherUnits;
-    doc["weatherApi"]["debug"] = weatherDebug;
+    JsonObject en = doc["energy"].to<JsonObject>();
+    en["url"] = energyUrl;
+    en["ok"] = energyFresh();
+    if (energyFresh()) en["ageS"] = energyAgeMs() / 1000;
+    en["error"] = energyLastError();
+
+    JsonObject wapi = doc["weatherApi"].to<JsonObject>();
+    wapi["url"] = weatherApiUrl;
+    wapi["model"] = weatherModel;
+    wapi["units"] = weatherUnits;
+    wapi["debug"] = weatherDebug;
 
     JsonArray ssidLocs = doc["ssidLocations"].to<JsonArray>();
     for (const auto& loc : ssidLocations) {
@@ -288,14 +317,51 @@ static void handleApiStatus() {
         item["lon"] = loc.lon;
     }
 
+    JsonObject multi = doc["multi"].to<JsonObject>();
+    multi["role"] = multiRoleName(multiRole);
+    bool keySet = multiKeyValid(multiKey.c_str());
+    multi["keySet"] = keySet;
+    uint32_t selfId = multiSelfId();
+    char idBuf[9];
+    multiFormatId(selfId, idBuf, sizeof(idBuf));
+    multi["selfId"] = idBuf;
+    multi["synced"] = multiFollowerSynced();
+    multi["leaderName"] = multiFollowerLeaderName();
+    multi["slot"] = multiFollowerSynced() ? multiFollowerState().slot : multiLeaderSlot();
+    multi["count"] = multiFollowerSynced() ? multiFollowerState().count : multiLeaderCount();
+
+    JsonArray members = multi["members"].to<JsonArray>();
+    for (uint8_t i = 0; i < multiMemberCount; i++) {
+        JsonObject m = members.add<JsonObject>();
+        multiFormatId(multiMembers[i].id, idBuf, sizeof(idBuf));
+        m["id"] = idBuf;
+        m["name"] = (multiMembers[i].id == selfId) ? deviceName.c_str() : multiMembers[i].name;
+        m["online"] = multiMemberOnline(multiMembers[i].id);
+    }
+
+    uint8_t myTag[4] = {};
+    multiGroupTagNow(myTag);
+    JsonArray peers = multi["peers"].to<JsonArray>();
+    const MultiPeerTable& pt = multiPeers();
+    unsigned long nowMs = millis();
+    for (size_t i = 0; i < MULTI_MAX_PEERS; i++) {
+        const MultiPeer& p = pt.entries[i];
+        if (!p.used || p.chipId == selfId) continue;
+        JsonObject po = peers.add<JsonObject>();
+        multiFormatId(p.chipId, idBuf, sizeof(idBuf));
+        po["id"] = idBuf;
+        po["name"] = p.name;
+        po["role"] = multiRoleName(p.role);
+        po["keyMatch"] = keySet && (p.flags & MULTI_BEACON_HAS_KEY) != 0 && memcmp(p.groupTag, myTag, 4) == 0;
+        po["ageS"] = (unsigned long)((nowMs - p.lastSeenMs) / 1000UL);
+    }
+
     JsonObject debug = doc["debug"].to<JsonObject>();
     debug["weatherValid"] = state.weatherValid;
     debug["weatherAge"] = state.weatherAge;
     debug["mdnsStarted"] = state.mdnsStarted;
 
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiThresholds() {
@@ -312,11 +378,12 @@ static void handleApiThresholds() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["thresholds"]["maxRainMm"] = rain;
-        doc["thresholds"]["maxWindKmh"] = wind;
-        doc["thresholds"]["minTempC"] = temp;
-        doc["thresholds"]["warnWindKmh"] = warn;
-        doc["thresholds"]["rainProbPct"] = prob;
+        JsonObject t = ensureObj(doc, "thresholds");
+        t["maxRainMm"] = rain;
+        t["maxWindKmh"] = wind;
+        t["minTempC"] = temp;
+        t["warnWindKmh"] = warn;
+        t["rainProbPct"] = prob;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -357,16 +424,17 @@ static void handleApiKids() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["kids"]["hotFromC"] = hot;
-        doc["kids"]["shortsFromC"] = shorts;
-        doc["kids"]["sweaterBelowC"] = sweater;
-        doc["kids"]["coatBelowC"] = coat;
-        doc["kids"]["freezeBelowC"] = freeze;
-        doc["kids"]["windyGustKmh"] = gust;
-        doc["kids"]["evening"] = evening;
-        doc["kids"]["dinnerHour"] = dinner;
-        doc["kids"]["nightColumn"] = nightColumn;
-        doc["kids"]["umbrella"] = umbrella;
+        JsonObject o = ensureObj(doc, "kids");
+        o["hotFromC"] = hot;
+        o["shortsFromC"] = shorts;
+        o["sweaterBelowC"] = sweater;
+        o["coatBelowC"] = coat;
+        o["freezeBelowC"] = freeze;
+        o["windyGustKmh"] = gust;
+        o["evening"] = evening;
+        o["dinnerHour"] = dinner;
+        o["nightColumn"] = nightColumn;
+        o["umbrella"] = umbrella;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -377,6 +445,7 @@ static void handleApiKids() {
     kidsSunsetColumn = evening == "sunset";
     kidsNightColumn = nightColumn;
     kidsUmbrella = umbrella;
+    invalidateSpanWeather();
     state.displayDirty = true;
     sendMessage(200, "Clothing settings saved");
 }
@@ -421,19 +490,20 @@ static void handleApiCountdown() {
     if (server.hasArg("christmas")) holidays |= KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS);
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        JsonArray list = doc["kids"]["birthdays"].to<JsonArray>();
+        JsonObject o = ensureObj(doc, "kids");
+        JsonArray list = o["birthdays"].to<JsonArray>();
         for (int i = 0; i < KIDS_MAX_BIRTHDAYS; i++) {
             if (b[i].month == 0) continue;
             JsonObject item = list.add<JsonObject>();
             item["date"] = dates[i];
             item["initial"] = b[i].initial ? String(b[i].initial) : String();
         }
-        doc["kids"]["halloween"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0;
-        doc["kids"]["sinterklaas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0;
-        doc["kids"]["intocht"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0;
-        doc["kids"]["christmas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0;
-        doc["kids"]["countdownDays"] = days;
-        doc["kids"]["journaal"] = journaalDate;   // "" = none
+        o["halloween"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0;
+        o["sinterklaas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0;
+        o["intocht"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0;
+        o["christmas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0;
+        o["countdownDays"] = days;
+        o["journaal"] = journaalDate;   // "" = none
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -471,14 +541,15 @@ static void handleApiDisplay() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         doc["previewHr"] = preview;
-        doc["display"]["dimAtNight"] = dim;
-        doc["display"]["nightBrightness"] = nightPct;
-        doc["display"]["sleepMinutes"] = sleepMin;
-        doc["display"]["alwaysSleep"] = alwaysSleep;
-        doc["display"]["touchEnabled"] = touchOn;
-        doc["display"]["language"] = language;
-        doc["display"]["quietStart"] = qStart;
-        doc["display"]["quietEnd"] = qEnd;
+        JsonObject d = ensureObj(doc, "display");
+        d["dimAtNight"] = dim;
+        d["nightBrightness"] = nightPct;
+        d["sleepMinutes"] = sleepMin;
+        d["alwaysSleep"] = alwaysSleep;
+        d["touchEnabled"] = touchOn;
+        d["language"] = language;
+        d["quietStart"] = qStart;
+        d["quietEnd"] = qEnd;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -494,6 +565,7 @@ static void handleApiDisplay() {
     displayLanguage = language;
     quietStartHr = qStart;
     quietEndHr = qEnd;
+    invalidateSpanWeather();
     state.displayDirty = true;
     sendMessage(200, "Display settings saved");
 }
@@ -545,13 +617,14 @@ static void handleApiScreens() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        JsonObject screens = doc["display"]["screens"].to<JsonObject>();
+        JsonObject d = ensureObj(doc, "display");
+        JsonObject screens = d["screens"].to<JsonObject>();
         JsonArray t = screens["tap"].to<JsonArray>();
         for (int i = 0; i < tap.count; i++) t.add(screenName(tap.ids[i]));
         JsonArray h = screens["hold"].to<JsonArray>();
         for (int i = 0; i < hold.count; i++) h.add(screenName(hold.ids[i]));
         screens["returnSeconds"] = returnSecs;
-        doc["display"]["cycleSeconds"] = cycleSecs;
+        d["cycleSeconds"] = cycleSecs;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -564,6 +637,7 @@ static void handleApiScreens() {
     state.screen = ScreenNav{ 0, 0 };   // start at the (new) home screen
     state.screenEnteredMs = millis();
     state.lastCycleMs = millis();
+    invalidateSpanWeather();
     state.displayDirty = true;
     sendMessage(200, "Screens saved");
 }
@@ -614,9 +688,7 @@ static void handleApiWifiScan() {
     }
     WiFi.scanDelete();
 
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiLogs() {
@@ -632,9 +704,7 @@ static void handleApiLogs() {
     logs.add("[SYS] Weather age: " + String(state.weatherAge) + " min");
     logs.add("[SYS] mDNS: " + String(state.mdnsStarted ? "started" : "not started"));
 
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiWifiConfig() {
@@ -655,8 +725,9 @@ static void handleApiWifiConfig() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["wifi"]["ssid"] = newSsid;
-        doc["wifi"]["password"] = newPassword;
+        JsonObject w = ensureObj(doc, "wifi");
+        w["ssid"] = newSsid;
+        w["password"] = newPassword;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -732,7 +803,150 @@ static void handleApiWeatherConfig() {
     weatherUnits = units;
     weatherDebug = debug;
     state.fetchNow = true;
+    invalidateSpanWeather();
     sendMessage(200, "Weather API configuration saved");
+}
+
+static void handleApiMulti() {
+    String roleStr = server.arg("role");
+    roleStr.trim();
+    roleStr.toLowerCase();
+    if (roleStr != "off" && roleStr != "leader" && roleStr != "follower") {
+        sendMessage(400, "Choose Off, Leader or Follower");
+        return;
+    }
+    uint8_t newRole = multiRoleFromName(roleStr.c_str());
+
+    String key = server.arg("key");
+    if (key.length() == 0) {
+        if (multiKeyValid(multiKey.c_str())) {
+            key = multiKey;
+        } else if (newRole != MULTI_ROLE_OFF) {
+            sendMessage(400, "Set a group key (4-32 characters)");
+            return;
+        }
+    } else if (!multiKeyValid(key.c_str())) {
+        sendMessage(400, "Group key must be 4-32 printable ASCII characters");
+        return;
+    }
+
+    MultiMember newMembers[MULTI_MAX_DEVICES];
+    uint8_t newCount = 0;
+    uint32_t selfId = multiSelfId();
+    auto resolveMemberName = [&](uint32_t id, char* out, size_t cap) {
+        if (id == selfId) {
+            snprintf(out, cap, "%s", deviceName.c_str());
+            return;
+        }
+        const MultiPeer* p = multiPeerFind(multiPeers(), id);
+        if (p && p->name[0] != '\0') {
+            snprintf(out, cap, "%s", p->name);
+            return;
+        }
+        for (uint8_t j = 0; j < multiMemberCount; j++) {
+            if (multiMembers[j].id == id && multiMembers[j].name[0] != '\0') {
+                snprintf(out, cap, "%s", multiMembers[j].name);
+                return;
+            }
+        }
+        out[0] = '\0';
+    };
+
+    if (newRole == MULTI_ROLE_LEADER) {
+        String membersArg = server.arg("members");
+        bool hasSelf = false;
+        int start = 0;
+        while (start < (int)membersArg.length()) {
+            int comma = membersArg.indexOf(',', start);
+            String tok = (comma < 0) ? membersArg.substring(start) : membersArg.substring(start, comma);
+            tok.trim();
+            start = (comma < 0) ? (int)membersArg.length() : comma + 1;
+            if (tok.length() == 0) continue;
+
+            uint32_t id = 0;
+            if (!multiParseId(tok.c_str(), id)) {
+                sendMessage(400, "Invalid device ID in members list");
+                return;
+            }
+            bool dup = false;
+            for (uint8_t j = 0; j < newCount; j++) {
+                if (newMembers[j].id == id) { dup = true; break; }
+            }
+            if (dup) continue;
+            if (newCount >= MULTI_MAX_DEVICES) {
+                sendMessage(400, "At most 6 devices can be grouped");
+                return;
+            }
+            newMembers[newCount].id = id;
+            resolveMemberName(id, newMembers[newCount].name, sizeof(newMembers[newCount].name));
+            if (id == selfId) hasSelf = true;
+            newCount++;
+        }
+        if (!hasSelf) {
+            if (newCount >= MULTI_MAX_DEVICES) {
+                sendMessage(400, "At most 6 devices including this leader");
+                return;
+            }
+            newMembers[newCount].id = selfId;
+            resolveMemberName(selfId, newMembers[newCount].name, sizeof(newMembers[newCount].name));
+            newCount++;
+        }
+    } else {
+        newCount = multiMemberCount;
+        for (uint8_t i = 0; i < newCount; i++) newMembers[i] = multiMembers[i];
+    }
+
+    bool saved = updateConfig([&](JsonDocument& doc) {
+        JsonObject m = doc["multi"].to<JsonObject>();
+        m["role"] = multiRoleName(newRole);
+        m["key"] = key;
+        JsonArray arr = m["members"].to<JsonArray>();
+        for (uint8_t i = 0; i < newCount; i++) {
+            char buf[9];
+            multiFormatId(newMembers[i].id, buf, sizeof(buf));
+            JsonObject item = arr.add<JsonObject>();
+            item["id"] = buf;
+            item["name"] = newMembers[i].name;
+        }
+    });
+    if (!saved) {
+        sendMessage(500, "Could not save configuration");
+        return;
+    }
+
+    multiRole = newRole;
+    multiKey = key;
+    multiMemberCount = newCount;
+    for (uint8_t i = 0; i < newCount; i++) multiMembers[i] = newMembers[i];
+    multiNotifyConfigChanged();
+    invalidateSpanWeather();
+    if (newRole != MULTI_ROLE_FOLLOWER && !state.weatherValid) state.fetchNow = true;
+    state.displayDirty = true;
+    sendMessage(200, "Multi-device settings saved");
+}
+
+static void handleApiMultiIdentify() {
+    uint32_t targetId = 0;
+    if (!multiParseId(server.arg("id").c_str(), targetId)) {
+        sendMessage(400, "Invalid device ID");
+        return;
+    }
+    if (targetId != multiSelfId() && !multiKeyValid(multiKey.c_str())) {
+        sendMessage(409, "Set a group key before identifying other devices");
+        return;
+    }
+    uint8_t slotNum = 0;
+    for (uint8_t i = 0; i < multiMemberCount; i++) {
+        if (multiMembers[i].id == targetId) {
+            slotNum = i + 1;
+            break;
+        }
+    }
+    if (!multiTriggerIdentify(targetId, slotNum)) {
+        sendMessage(404, "Device not reachable on the network");
+        return;
+    }
+    sendMessage(200, "Flashing display...");
 }
 
 // Persist the whole ssidLocations list
@@ -810,7 +1024,8 @@ static void handleApiPassword() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["auth"]["password"] = newPassword;
+        JsonObject a = ensureObj(doc, "auth");
+        a["password"] = newPassword;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -861,9 +1076,7 @@ static void handleApiOta() {
     doc["size"] = otaStatus.size;
     doc["freeSpace"] = otaFreeSpace();
     doc["error"] = otaStatus.error;
-    String output;
-    serializeJson(doc, output);
-    server.send(200, "application/json", output);
+    sendJson(200, doc);
 }
 
 static void handleApiOtaCheck() {
@@ -908,8 +1121,9 @@ static void handleApiOtaSettings() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["ota"]["url"] = url;
-        doc["ota"]["autoCheck"] = autoCheck;
+        JsonObject ota = ensureObj(doc, "ota");
+        ota["url"] = url;
+        ota["autoCheck"] = autoCheck;
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -954,6 +1168,8 @@ void initWebServer() {
     server.on("/api/wifi/config", guardedPost(handleApiWifiConfig));
     server.on("/api/weatherconfig", guardedPost(handleApiWeatherConfig));
     server.on("/api/energy", guardedPost(handleApiEnergy));
+    server.on("/api/multi", guardedPost(handleApiMulti));
+    server.on("/api/multi/identify", guardedPost(handleApiMultiIdentify));
     server.on("/api/ssidlocation", guardedPost(handleApiSsidLocation));
     server.on("/api/ssidlocation/delete", guardedPost(handleApiSsidLocationDelete));
     server.on("/api/password", guardedPost(handleApiPassword));

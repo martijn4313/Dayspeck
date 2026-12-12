@@ -93,7 +93,8 @@ def main():
               "kids-umbrella": 1, "kids-fog": 1,
               "energy-heatpump": 2, "energy-solar": 3, "energy-flow": 2, "energy-missing": 2,
               "kids-countdown": 3,
-              "kids-village": 3, "report": 2, "ride-hours": 3}
+              "kids-village": 3, "report": 2, "ride-hours": 3,
+              "multi-clock": 4, "multi-weather": 3, "multi-both": 4, "multi-identify": 2}
     for name, columns in layout.items():
         grid(screens[name], columns).save(out / f"{name}.png", optimize=True)
         print("wrote", out / f"{name}.png")

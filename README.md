@@ -26,12 +26,14 @@ or reflashing.
 | **Weather report** | A few concise sentences in English or Dutch, composed on the device from forecast rules, with warnings for frost, strong gusts and heavy rain |
 | **Clock and lucky cat** | The time and date, or a beckoning cat with the temperature |
 | **Heat pump and solar** | What the heat pump is doing, the solar panels' output today, and the power flowing between sun, house and grid, read from a JSON document on your network (for example a Raspberry Pi) |
+| **Multi-device row** | Place 2–6 Dayspeck displays side by side on the same WiFi to span the clock or parts-of-day weather symbols across the whole row ([multi-device guide](https://martijn4313.github.io/Dayspeck/multi-device/)) |
 
 Mix screens for the people and place:
 
 - **Rider's bedside:** ride rating at home; a tap switches between today and tomorrow, and a long press opens the week, next hours and clock.
 - **Family hallway:** what to wear now at home; tap through the weather and clothes, with a long press for the grown-ups' weather report.
 - **Button-free wall display:** automatically cycle through the weather report, next hours and clock.
+- **Multi-device shelf (2–6 units):** pick the *Multi-device* preset on the leader and arrange devices left to right in the web UI.
 
 The screen lists, tap and long-press behavior, return-to-home timer and automatic cycling are all configurable in the [web UI](https://martijn4313.github.io/Dayspeck/web-ui/). Start from a preset or make your own combination. See [Your own display](https://martijn4313.github.io/Dayspeck/screens/) for details.
 

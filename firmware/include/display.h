@@ -222,6 +222,23 @@ void renderEnergyFlowView(Adafruit_SSD1306 &display, const EnergyData &e, unsign
 // No data to show: the screen's picture (SCREEN_HEATPUMP, SCREEN_SOLAR, SCREEN_ENERGY) and two lines
 void renderEnergyMissingView(Adafruit_SSD1306 &display, int screen, const char* line1, const char* line2);
 
+// ---- Multi-device spanned views (docs/multi-device.md) ----
+// Spanned clock tile for device `slot` of `count` (1..MULTI_MAX_DEVICES).
+void renderSpanClockTile(Adafruit_SSD1306 &display, uint8_t slot, uint8_t count, bool timeValid,
+                         int hour, int minute, int second, bool colon,
+                         int weekday, int day, int month, int year, bool nl = false);
+// Expanded single-part weather symbol and temperature for one OLED (`128x64`).
+void renderSpanWeatherTile(Adafruit_SSD1306 &display, const KidsColumn &col, bool isNow, bool afterSleep,
+                           unsigned long elapsedMs, unsigned long loopMs);
+// Combined spanned view: clock on the left tiles, parts-of-day weather on the right tiles (`cols` has `colCount` parts).
+void renderSpanBothTile(Adafruit_SSD1306 &display, uint8_t slot, uint8_t count, bool timeValid,
+                        int hour, int minute, int second, bool colon,
+                        int weekday, int day, int month, int year, bool nl,
+                        const KidsColumn* cols, const bool* isNow, const bool* afterSleep, size_t colCount,
+                        unsigned long elapsedMs, unsigned long loopMs);
+// Identify screen flashed on a unit when triggered from the web UI (`slotNum` 1..6, 0 if unassigned).
+void renderIdentifyView(Adafruit_SSD1306 &display, uint8_t slotNum, const char* name);
+
 // Sends the frame buffer to the panel, unless the panel already shows exactly this frame: an animation tick that
 // changes nothing visible then costs no I2C transfer (on an ESP-01S the blue LED sits on GPIO2 = SCL and flickers
 // with every transfer). Use it instead of display.display().

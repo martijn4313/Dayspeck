@@ -233,3 +233,92 @@ def test_required_manual_fields_are_revealed_before_validation(ui_page):
     page.locator('#locationForm button[type="submit"]').click()
     assert page.locator("#manualLocation").evaluate("el => el.open")
     assert not posts
+
+
+def test_multi_device_card_and_preset(ui_page):
+    page, posts = ui_page
+    expect(page.locator("#multiSelf")).to_have_text("dayspeck-3f2a (a1b2c3)")
+    expect(page.locator("#multiStatus")).to_have_text("Leader (3 devices)")
+    expect(page.locator("#multiLeaderBox")).to_be_visible()
+    assert page.locator("#multiKey").get_attribute("placeholder") == "(unchanged)"
+    assert page.locator("#multiMembers .slot-row").count() == 3
+    assert page.locator("#multiPeers .slot-row").count() == 1
+
+    # Role toggle hides/reveals leader controls
+    page.select_option("#multiRole", "off")
+    expect(page.locator("#multiLeaderBox")).to_be_hidden()
+    page.select_option("#multiRole", "leader")
+    expect(page.locator("#multiLeaderBox")).to_be_visible()
+
+    # Self cannot be removed, others can be reordered and identified, discovered peers can be added
+    expect(page.get_by_role("button", name="Remove dayspeck-3f2a", exact=True)).to_be_disabled()
+    page.get_by_role("button", name="Move dayspeck-hall up", exact=True).click()
+    expect(page.locator("#multiMembers .member-name").first).to_contain_text("dayspeck-hall")
+    expect(page.locator("#multiMembers .slot-label").first).to_have_text("#1")
+
+    page.get_by_role("button", name="Identify dayspeck-kitchen", exact=True).click()
+    assert posts[-1].url.endswith("/api/multi/identify")
+    assert parse_qs(posts[-1].post_data)["id"] == ["112233"]
+
+    page.get_by_role("button", name="Add dayspeck-desk", exact=True).click()
+    assert page.locator("#multiMembers .slot-row").count() == 4
+    expect(page.locator("#multiPeers")).to_contain_text("No other Dayspeck devices found yet")
+
+    # Save sends ordered device IDs and key
+    page.fill("#multiKey", "row-secret")
+    page.locator('#multiForm button[type="submit"]').click()
+    expect(page.locator("#multiForm .form-feedback")).to_have_text("Saved")
+    page.wait_for_function("!document.forms.multiForm.dataset.saving")
+    assert posts[-1].url.endswith("/api/multi")
+    body = parse_qs(posts[-1].post_data)
+    assert body["role"] == ["leader"]
+    assert body["key"] == ["row-secret"]
+    assert body["members"] == ["d4e5f6,a1b2c3,112233,445566"]
+
+    # Mock /api/status returns 3 members; remove non-self works cleanly
+    assert page.locator("#multiMembers .slot-row").count() == 3
+    page.get_by_role("button", name="Remove dayspeck-kitchen", exact=True).click()
+    assert page.locator("#multiMembers .slot-row").count() == 2
+
+    # Multi-device screen preset populates Span screens and reveals kids settings card
+    page.select_option("#screenPreset", "multi")
+    taps = page.locator("#tapSlots select").evaluate_all("els => els.map(e => e.value)")
+    holds = page.locator("#holdSlots select").evaluate_all("els => els.map(e => e.value)")
+    assert taps == ["spanBoth", "spanClock", "spanWeather"]
+    assert holds == ["ride", "report"]
+    expect(page.locator("#kidsCard")).to_be_visible()
+
+
+def test_pio_webui_minified_html_runs(browser):
+    raw_lines = SOURCE.read_text(encoding="utf-8").splitlines()
+    in_script = False
+    clean_lines = []
+    for line in raw_lines:
+        s = line.strip()
+        if "<script" in s:
+            in_script = True
+        if not s or (in_script and s.startswith("//")):
+            continue
+        clean_lines.append(s)
+        if "</script>" in s:
+            in_script = False
+    mini_html = "\n".join(clean_lines)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(mini_html, False))
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    errors = []
+    page = browser.new_page(viewport={"width": 320, "height": 844})
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.goto(f"http://127.0.0.1:{srv.server_port}/")
+        page.wait_for_function("document.getElementById('multiSelf').textContent.includes('a1b2c3')")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.evaluate("Array.from(document.querySelectorAll('input, select')).every(e => e.labels.length || e.getAttribute('aria-label'))")
+        assert page.evaluate("Array.from(document.querySelectorAll('button')).filter(e => e.offsetHeight).every(e => e.offsetHeight >= 44)")
+    finally:
+        page.close()
+        srv.shutdown()
+        srv.server_close()
+        t.join()
+    assert not errors
+

@@ -96,6 +96,7 @@ extern String displayLanguage;    // "en" (default) or "nl"
 void startDemo(bool repeat);
 void stopDemo();
 bool demoActive();
+void invalidateSpanWeather();
 
 // WiFi credentials (config.json / web UI)
 extern String wifiSsid;

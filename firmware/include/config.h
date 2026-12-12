@@ -84,6 +84,14 @@
 #define ENERGY_TIMEOUT_MS       2000   // it is on the local network: answer quickly or not at all
 #define ENERGY_STALE_MS       180000   // older than 3 minutes: the screens say there is no data
 
+// Multi-device LAN sync (docs/multi-device.md)
+#define MULTI_BEACON_MS         5000UL // discovery beacon broadcast interval
+#define MULTI_STATE_MS          2000UL // leader heartbeat while display is on
+#define MULTI_STATE_OFF_MS      5000UL // leader heartbeat while display is off
+#define MULTI_TIMEOUT_MS       15000UL // follower falls back to standalone after this silence
+#define MULTI_PEER_EXPIRY_MS   25000UL // discovered peer drops out after missing beacons
+#define MULTI_IDENTIFY_SEC         5   // Identify flash duration in seconds
+
 // Pull updates: base URL of the release relay (tools/ota-relay), plain http:// only.
 // "" = not configured; it can also be set in the web UI (config.json "ota.url").
 #ifndef OTA_DEFAULT_URL

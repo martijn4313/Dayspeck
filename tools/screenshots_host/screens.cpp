@@ -453,6 +453,71 @@ static void energyScreens() {
     renderEnergyMissingView(d, SCREEN_SOLAR, "No data from", "192.168.1.20:8080");    frame("energy-missing", 1);
 }
 
+static void multiScreens() {
+    // 4-device spanned clock: 08:45 with date across the two middle tiles
+    for (uint8_t s = 0; s < 4; s++) {
+        renderSpanClockTile(d, s, 4, true, 8, 45, 22, true, 4, 15, 10, 2026, false);
+        frame("multi-clock", s);
+    }
+
+    // 3-device spanned parts-of-day weather: Morning sunny 16°, Afternoon shower timelapse 18°, Dinner rain 13°
+    KidsColumn wCols[3] = {};
+    wCols[0].part = KIDS_PART_MORNING;
+    wCols[0].valid = true;
+    wCols[0].weather = KIDS_WEATHER_CLEAR;
+    wCols[0].light = KIDS_LIGHT_DAY;
+    wCols[0].temp = 16;
+
+    wCols[1].part = KIDS_PART_AFTERNOON;
+    wCols[1].valid = true;
+    wCols[1].weather = KIDS_WEATHER_RAIN;
+    wCols[1].light = KIDS_LIGHT_DAY;
+    wCols[1].precip = KIDS_PRECIP_RAIN;
+    wCols[1].temp = 18;
+    wCols[1].hours = 6;
+    const uint8_t affW[6] = { KIDS_WEATHER_PARTLY, KIDS_WEATHER_PARTLY, KIDS_WEATHER_CLOUDY,
+                              KIDS_WEATHER_RAIN, KIDS_WEATHER_RAIN, KIDS_WEATHER_PARTLY };
+    const uint8_t affP[6] = { 0, 0, 0, KIDS_PRECIP_DRIZZLE, KIDS_PRECIP_HEAVY, 0 };
+    for (int i = 0; i < 6; i++) {
+        wCols[1].hourSky[i] = affW[i];
+        wCols[1].hourWeather[i] = affW[i];
+        wCols[1].hourPrecip[i] = affP[i];
+    }
+
+    wCols[2].part = KIDS_PART_DINNER;
+    wCols[2].valid = true;
+    wCols[2].weather = KIDS_WEATHER_RAIN;
+    wCols[2].light = KIDS_LIGHT_DUSK;
+    wCols[2].precip = KIDS_PRECIP_HEAVY;
+    wCols[2].temp = 13;
+
+    renderSpanWeatherTile(d, wCols[0], true, false, 0, 0);
+    frame("multi-weather", 0);
+    renderSpanWeatherTile(d, wCols[1], false, false, 4600, 8000);
+    frame("multi-weather", 1);
+    renderSpanWeatherTile(d, wCols[2], false, false, 12 * RAIN_FRAME_INTERVAL, 0);
+    frame("multi-weather", 2);
+
+    // 4-device combined view: 08:45 on the left 2 screens + Morning / Afternoon weather on the right 2 screens
+    KidsColumn bCols[2] = { wCols[0], wCols[2] };
+    bCols[1].part = KIDS_PART_AFTERNOON;
+    bCols[1].light = KIDS_LIGHT_DAY;
+    bCols[1].precip = KIDS_PRECIP_RAIN;
+    const bool bNow[2] = { true, false };
+    const bool bSleep[2] = { false, false };
+    for (uint8_t s = 0; s < 4; s++) {
+        renderSpanBothTile(d, s, 4, true, 8, 45, 22, true, 4, 15, 10, 2026, false,
+                           bCols, bNow, bSleep, 2, 12 * RAIN_FRAME_INTERVAL, 0);
+        frame("multi-both", s);
+    }
+
+    // Identify flash overlay for ordering displays left to right
+    renderIdentifyView(d, 1, "dayspeck-1");
+    frame("multi-identify", 0);
+    renderIdentifyView(d, 2, "dayspeck-2");
+    frame("multi-identify", 1);
+}
+
 int main() {
     bootInfo();
     rideHours();
@@ -462,5 +527,6 @@ int main() {
     villages();
     reports();
     energyScreens();
+    multiScreens();
     return 0;
 }

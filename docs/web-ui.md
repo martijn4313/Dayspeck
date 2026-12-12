@@ -94,7 +94,7 @@ only matter when a ride screen is in use.
 
 | Field | Meaning |
 |-------|---------|
-| Preset | fills in both lists below with a [ready-made combination](screens.md#ready-made-combinations), *Rider* or *Kids* (save afterwards) |
+| Preset | fills in both lists below with a [ready-made combination](screens.md#ready-made-combinations), *Rider*, *Kids* or *Multi-device* (save afterwards) |
 | Tap | the screens a tap steps through; the first is the home screen. *Add screen*, move with the arrows, remove with the cross; up to 6 |
 | Long press | the screens a long press steps through, then home; empty = a long press works like a tap |
 | Back to home after (s) | other screens go back to the home screen after this many seconds; 0 = never |
@@ -119,7 +119,7 @@ Dimming and sleeping need the clock to be synced, which happens after the first 
 
 **Clothing**: the limits of the outfits on the [picture screens](kids.md), in °C, and the wind limit
 for the wind picture and the [weather report](report.md#blown-away). The card shows while the village,
-weather, clothes or report screen is in one of the screen lists.
+weather, clothes, report, `spanWeather` or `spanBoth` screen is in one of the screen lists.
 
 | Field | Meaning |
 |-------|---------|
@@ -151,6 +151,12 @@ to cold. A child who feels the cold sooner can get the winter coat from 8 °C in
 screens](energy.md) read, for example `http://192.168.1.20/energy.json` on a Raspberry Pi. It must start with
 `http://`; the IP address is the most reliable, a `.local` name should work too. Empty switches it off. *Last read* says how long ago the display read it, or what went wrong. The card
 shows while one of those screens is in a screen list.
+
+**Multi-device row**: pair 2 to 6 Dayspeck displays on the same WiFi network so the clock or parts-of-day
+weather spans across all of them (see [Multi-device row](multi-device.md)). Choose the role (*Off*,
+*Leader* or *Follower*) and a shared *Group key* (4–32 characters; never sent back by the device). On the
+Leader, *Refresh devices* lists discovered displays on the LAN; use **Flash** to show `#1`–`#6` on a screen,
+**+** to add a follower and **↑** / **↓** / **✕** to arrange devices from left to right.
 
 **Advanced weather settings** (expand under *Device*): the forecast address (default Open-Meteo), the units (*Metric* or *Imperial*;
 imperial only changes the temperature on the display), the forecast model (*Automatic*, or *Netherlands*: KNMI for the first 2.5 days, then ECMWF; use Automatic outside the Netherlands and surrounding region) and *Verbose Debug*, which logs extra detail.

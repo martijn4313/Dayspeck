@@ -52,6 +52,9 @@ The web UI edits this file; you can also edit it before `uploadfs`. Unknown keys
 | `display.quietStart`, `display.quietEnd` | quiet hours: panel off from start (inclusive) to end (exclusive), local hours 0-23; -1 = off |
 | `ota.url` | update server (the relay), `http://` only; default `OTA_DEFAULT_URL` in `config.h` |
 | `ota.autoCheck` | check for a new release once a day (default `true`) |
+| `multi.role` | [multi-device row](multi-device.md) role: `"off"` (default), `"leader"` or `"follower"` |
+| `multi.key` | shared 4–32 printable ASCII group key authenticating local UDP control packets (never sent back by `/api/status`) |
+| `multi.members` | leader's ordered left-to-right array of `[{"id": "hex", "name": "..."}]` (up to 6 devices including self) |
 
 Thresholds are always metric (mm, km/h, °C).
 
@@ -68,6 +71,8 @@ Thresholds are always metric (mm, km/h, °C).
 }
 ```
 
-Without a `display.screens` block (or with an invalid one) the device uses the Rider preset. A device that
-ran the earlier separate kids firmware (its `config.json` has a `kids` block but no screens) starts with
-the weather, clothes and countdown screens on a tap, as before, and the weather report on a long press.
+Valid screen names include `spanClock`, `spanWeather` and `spanBoth` in addition to the single-device
+screens (see [Your own display](screens.md#the-screens)). Without a `display.screens` block (or with an
+invalid one) the device uses the Rider preset. A device that ran the earlier separate kids firmware (its
+`config.json` has a `kids` block but no screens) starts with the weather, clothes and countdown screens on
+a tap, as before, and the weather report on a long press.

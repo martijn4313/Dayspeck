@@ -683,8 +683,25 @@ size_t fitReport(const WeatherReport& r, char (*lines)[REPORT_COLS + 1], size_t 
 
 static const char* const SCREEN_NAMES[SCREEN_COUNT] = {
     "ride", "rideOther", "week", "hours", "clock", "weather", "clothes", "countdown", "report", "village",
-    "rideHours", "cat", "heatpump", "solar", "energy"
+    "rideHours", "cat", "heatpump", "solar", "energy", "spanClock", "spanWeather", "spanBoth"
 };
+
+uint8_t spanClockTileKind(uint8_t slot, uint8_t count) {
+    if (count <= 1 || count > MULTI_MAX_DEVICES || slot >= count) return SPAN_TILE_FULL_CLOCK;
+    static const uint8_t LAYOUTS[5][MULTI_MAX_DEVICES] = {
+        { SPAN_TILE_HH_DATE, SPAN_TILE_MM_DATE },
+        { SPAN_TILE_HH, SPAN_TILE_MM_COLON, SPAN_TILE_DATE },
+        { SPAN_TILE_H1, SPAN_TILE_H2_COLON, SPAN_TILE_M1, SPAN_TILE_M2 },
+        { SPAN_TILE_H1, SPAN_TILE_H2, SPAN_TILE_COLON_DATE, SPAN_TILE_M1, SPAN_TILE_M2 },
+        { SPAN_TILE_H1, SPAN_TILE_H2_COLON, SPAN_TILE_M1, SPAN_TILE_M2_COLON, SPAN_TILE_S1, SPAN_TILE_S2 },
+    };
+    return LAYOUTS[count - 2][slot];
+}
+
+uint8_t spanBothClockCount(uint8_t count) {
+    if (count <= 1) return 0;
+    return count <= 3 ? 1 : 2;
+}
 
 const char* screenName(int id) {
     return (id >= 0 && id < SCREEN_COUNT) ? SCREEN_NAMES[id] : "";
@@ -716,21 +733,21 @@ int screenAt(ScreenNav nav, const ScreenList& tap, const ScreenList& hold) {
     return tap.count ? tap.ids[0] : SCREEN_RIDE;
 }
 
-ScreenNav screenNextTap(ScreenNav nav, const ScreenList& tap, uint16_t available) {
+ScreenNav screenNextTap(ScreenNav nav, const ScreenList& tap, uint32_t available) {
     ScreenNav home = { 0, 0 };
     if (nav.list != 0 || tap.count == 0) return home;      // from the hold list a tap goes home
     for (int k = 1; k <= tap.count; k++) {
         int i = (nav.slot + k) % tap.count;
-        if (i == 0 || (available & (1u << tap.ids[i]))) return ScreenNav{ 0, (uint8_t)i };
+        if (i == 0 || (available & ((uint32_t)1 << tap.ids[i]))) return ScreenNav{ 0, (uint8_t)i };
     }
     return home;
 }
 
-ScreenNav screenNextHold(ScreenNav nav, const ScreenList& tap, const ScreenList& hold, uint16_t available) {
+ScreenNav screenNextHold(ScreenNav nav, const ScreenList& tap, const ScreenList& hold, uint32_t available) {
     if (hold.count == 0) return screenNextTap(nav, tap, available);   // no hold list: a long press is a tap
     int start = nav.list == 0 ? 0 : nav.slot + 1;
     for (int i = start; i < hold.count; i++) {
-        if (available & (1u << hold.ids[i])) return ScreenNav{ 1, (uint8_t)i };
+        if (available & ((uint32_t)1 << hold.ids[i])) return ScreenNav{ 1, (uint8_t)i };
     }
     return ScreenNav{ 0, 0 };                              // past the last one: home
 }

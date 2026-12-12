@@ -24,6 +24,7 @@ is all set in the web page of the device, so changing your mind needs no new bui
 | [Picture screens](kids.md) | *What do I wear today?* Outfits, weather pictures and numbers for the morning, afternoon and dinner time, and a countdown in sleeps to birthdays and holidays. No words, so children who cannot read yet can use them |
 | [Weather report](report.md) | The day in a few short sentences, in English or Dutch |
 | [Heat pump and solar](energy.md) | What the heat pump is doing, what the solar panels made today, and the power flowing between sun, house and grid, read from a small JSON document on your network |
+| [Multi-device row](multi-device.md) | Put 2–6 displays side by side on the same WiFi to span a big clock or parts-of-day weather symbols across the whole row |
 | [Clock](clock-and-cat.md#the-clock-clock) | The time and the date |
 | [Lucky cat](clock-and-cat.md#the-lucky-cat-cat) | A beckoning maneki-neko for good fortune, with the temperature |
 
@@ -35,6 +36,8 @@ A few combinations, to give you ideas (see [Your own display](screens.md) for ho
   clothes of the day, and a long press for the weather report for the grown-ups.
 - **On the wall, without a button:** the weather report, the next hours and the clock, each shown for 20
   seconds in turn.
+- **Side by side on a shelf (2–6 devices):** pick the *Multi-device* preset on the leader to show the
+  clock and parts-of-day weather spanned across every display (see [Multi-device row](multi-device.md)).
 
 ## Alive with the weather
 

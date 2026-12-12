@@ -24,8 +24,8 @@ int16_t weekScore[7] = { -1, -1, -1, -1, -1, -1, -1 };
 int8_t  weekBestDay = -1;
 
 // Compact copy of the next hours (from the hour of the last fetch), for the hourly view, the leave advice, the
-// kids screens and the weather report (from 18:00 about tomorrow until 22:00: 28 hours, plus some slack)
-#define HOURLY_KEEP 36
+// kids screens, the multi-device weather row (up to 6 parts) and the weather report
+#define HOURLY_KEEP 56
 static HourSlice hourSlices[HOURLY_KEEP];
 static size_t hourlyCount = 0;
 static time_t hourlyStartEpoch = 0;     // start of hourly[0]

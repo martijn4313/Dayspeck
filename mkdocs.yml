@@ -44,6 +44,7 @@ nav:
       - Picture screens: kids.md
       - Weather report: report.md
       - Heat pump and solar: energy.md
+      - Multi-device row: multi-device.md
   - Reference:
       - Web UI: web-ui.md
       - Configuration: configuration.md
