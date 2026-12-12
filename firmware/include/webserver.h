@@ -7,6 +7,8 @@
 // Registers all routes. Every route requires the admin password (HTTP Basic auth); state-changing
 // routes additionally require POST plus the per-boot CSRF token in the X-Dayspeck header.
 void initWebServer();
+// Reopen the listener after starting the setup AP and report whether it is listening.
+bool restartWebServer();
 // Path of the OTA upload endpoint (contains the per-boot token); valid after initWebServer()
 String webOtaPath();
 void handleWebServer();

@@ -117,6 +117,16 @@ def test_weather_model_is_posted(ui_page):
     assert parse_qs(posts[-1].post_data)["weatherModel"] == ["knmi_seamless"]
 
 
+def test_wifi_save_shows_device_reconnection_instructions(ui_page):
+    page, _ = ui_page
+    message = "WiFi saved. Connecting shortly; your phone may leave Dayspeck. If it fails, reconnect to Dayspeck."
+    page.route("**/api/wifi/config", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"message": message})))
+    form = page.locator("#wifiForm")
+    form.locator('button[type="submit"]').click()
+    expect(form.locator(".form-feedback")).to_have_text(message)
+
+
 def test_energy_card_shows_with_its_screens(ui_page):
     page, posts = ui_page
     card = page.locator("#energyCard")
