@@ -1935,41 +1935,214 @@ void renderClockView(Adafruit_SSD1306 &display, bool timeValid, int hour, int mi
     printAlignedText(display, 64, 56, 1, buf);
 }
 
-// Bold 7-segment rounded-block digit for spanned multi-device clocks
+// Bold sans-serif clock numerals for spanned multi-device clocks, rendered in 2x subpixels with pure integer math
+static int32_t intSqrt32(int32_t n) {
+    if (n <= 0) return 0;
+    uint32_t x = (uint32_t)n;
+    uint32_t y = (x + 1u) >> 1;
+    while (y < x) {
+        x = y;
+        y = (x + (uint32_t)n / x) >> 1;
+    }
+    return (int32_t)x;
+}
+
+static void circleTangent(int32_t cx, int32_t cy, int32_t rm, int32_t tx, int32_t ty, int32_t &ox, int32_t &oy) {
+    int32_t dx = tx - cx, dy = ty - cy;
+    int32_t d2 = dx * dx + dy * dy, r2 = rm * rm;
+    if (rm <= 0 || d2 <= r2) { ox = cx - rm; oy = cy; return; }
+    int32_t L = intSqrt32(d2 - r2);
+    int32_t nx = r2 * dx + rm * L * dy;
+    int32_t ny = r2 * dy - rm * L * dx;
+    ox = cx + (nx + (nx >= 0 ? d2 / 2 : -d2 / 2)) / d2;
+    oy = cy + (ny + (ny >= 0 ? d2 / 2 : -d2 / 2)) / d2;
+}
+
+static bool segContains(int32_t px, int32_t py, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t r) {
+    int32_t dx = x1 - x0, dy = y1 - y0;
+    int32_t l2 = dx * dx + dy * dy;
+    int32_t qx = x0, qy = y0;
+    if (l2 > 0) {
+        int32_t num = (px - x0) * dx + (py - y0) * dy;
+        if (num >= l2) {
+            qx = x1;
+            qy = y1;
+        } else if (num > 0) {
+            int32_t prodX = num * dx, prodY = num * dy;
+            qx = x0 + (prodX + (prodX >= 0 ? l2 / 2 : -l2 / 2)) / l2;
+            qy = y0 + (prodY + (prodY >= 0 ? l2 / 2 : -l2 / 2)) / l2;
+        }
+    }
+    int32_t ex = px - qx, ey = py - qy;
+    return ex * ex + ey * ey <= r * r;
+}
+
+static bool stadiumRing(int32_t px, int32_t py, int32_t x0, int32_t y0, int32_t bw, int32_t bh, int32_t T) {
+    int32_t rOut, ddx, ddy;
+    if (bw <= bh) {
+        rOut = bw / 2;
+        int32_t cx = x0 + rOut;
+        int32_t cy = constrain(py, y0 + rOut, y0 + bh - rOut);
+        ddx = px - cx;
+        ddy = py - cy;
+    } else {
+        rOut = bh / 2;
+        int32_t cy = y0 + rOut;
+        int32_t cx = constrain(px, x0 + rOut, x0 + bw - rOut);
+        ddx = px - cx;
+        ddy = py - cy;
+    }
+    int32_t d2 = ddx * ddx + ddy * ddy;
+    if (d2 > rOut * rOut) return false;
+    int32_t rIn = rOut - T;
+    return rIn <= 0 || d2 >= rIn * rIn;
+}
+
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
 static void drawBigDigit(Adafruit_SSD1306 &d, int x, int y, int w, int h, int thick, int digit) {
-    if (digit < 0 || digit > 9) return;
-    static const uint8_t SEG[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
-    static const uint8_t HM[3] = { 0x01, 0x40, 0x08 };
-    static const uint8_t VM[4] = { 0x20, 0x02, 0x10, 0x04 };
-    uint8_t mask = SEG[digit];
-    int r = thick / 3;
-    if (r < 1) r = 1;
-    int midY = y + (h - thick) / 2;
-    int topH = midY + thick - y - 2;
-    int botY = midY + 1;
-    int botH = y + h - 1 - botY;
-    for (uint8_t i = 0; i < 3; i++) {
-        if (mask & HM[i]) {
-            int hy = i == 0 ? y : (i == 1 ? midY : y + h - thick);
-            d.fillRoundRect(x + 1, hy, w - 2, thick, r, SSD1306_WHITE);
-        }
-    }
-    for (uint8_t i = 0; i < 4; i++) {
-        if (mask & VM[i]) {
-            int vx = (i & 1) ? (x + w - thick) : x;
-            int vy = i < 2 ? (y + 1) : botY;
-            int vh = i < 2 ? topH : botH;
-            d.fillRoundRect(vx, vy, thick, vh, r, SSD1306_WHITE);
+    if (digit < 0 || digit > 9 || w <= 0 || h <= 0 || thick <= 0) return;
+    const int32_t W = 2 * w, H = 2 * h, T = 2 * thick, HT = thick, CX = w;
+
+    // 1: optically centered stem with angled top-left beak
+    const int32_t sx1_0 = ((CX - (HT * 2) / 3) / 2) * 2, sx1_1 = sx1_0 + T;
+    const int32_t bx0 = sx1_0 + (HT * 85) / 100, by0 = (HT * 65) / 100;
+    const int32_t bx1 = sx1_0 - (T * 90) / 100, by1 = by0 + (T * 85) / 100;
+    const int32_t br1 = (HT * 88) / 100;
+
+    // 2: open upper arch + C1-tangent diagonal + flat base bar
+    const int32_t tx2 = HT, ty2 = H - T;
+    int32_t tan2X = 0, tan2Y = 0;
+    if (digit == 2) circleTangent(CX, CX, CX - HT, tx2, ty2, tan2X, tan2Y);
+    const int32_t d2x = tx2 - tan2X, d2y = ty2 - tan2Y;
+
+    // 3: open upper and lower bowls meeting at an indented waist
+    const int32_t mid3 = ((H * 47) / 200) * 2, inset3 = w >= 42 ? 2 : 0;
+    const int32_t htop3 = mid3 + HT, ybot3 = mid3 - HT, hbot3 = H - ybot3;
+    const int32_t waistX0 = (W * 38) / 100;
+    const int32_t r3Top = min(W - inset3, htop3) / 2, c3Tx = inset3 + r3Top, c3Ty = r3Top;
+    const int32_t r3Bot = min(W, hbot3) / 2, c3Bx = r3Bot, c3By = ybot3 + hbot3 - r3Bot;
+
+    // 4: bold angled diagonal + projecting right crossbar
+    const int32_t overhang4 = max<int32_t>(8, (W * 14) / 100);
+    const int32_t sx4_1 = ((W - overhang4) / 2) * 2, sx4_0 = sx4_1 - T;
+    const int32_t barY0 = ((H * 58) / 200) * 2, barY1 = barY0 + T;
+
+    // 5: flat top bar + vertical stem + wide-open lower bowl
+    const int32_t bowl5Top = ((H * 38) / 200) * 2, hbot5 = H - bowl5Top;
+    const int32_t r5Bot = min(W, hbot5) / 2, c5Bx = r5Bot, c5By = bowl5Top + hbot5 - r5Bot;
+
+    // 6 & 9: closed round bowl + C1-tangent diagonal stem (9 is 180-deg rotation of 6)
+    const int32_t bowl6H = ((H * 58) / 200) * 2, bowl6Y0 = H - bowl6H;
+    const int32_t rb6 = min(W, bowl6H) / 2;
+    const int32_t top6X = (W * 68) / 100, top6Y = -(HT / 2);
+    int32_t tan6X = 0, tan6Y = 0;
+    if (digit == 6 || digit == 9) circleTangent(rb6, bowl6Y0 + rb6, rb6 - HT, top6X, top6Y, tan6X, tan6Y);
+
+    // 8: stacked bowls with narrower upper bowl for a pinched hourglass waist
+    const int32_t mid8 = ((H * 48) / 200) * 2, inset8 = w >= 42 ? 4 : 2;
+
+    for (int row = 0; row < h; row++) {
+        int32_t py = 2 * row + 1;
+        for (int col = 0; col < w; col++) {
+            int32_t px = 2 * col + 1;
+            bool on = false;
+            switch (digit) {
+            case 0:
+                on = stadiumRing(px, py, 0, 0, W, H, T);
+                break;
+            case 1:
+                on = (px >= sx1_0 && px <= sx1_1) || segContains(px, py, bx0, by0, bx1, by1, br1);
+                break;
+            case 2:
+                if (py >= H - T) {
+                    on = true;
+                } else {
+                    bool beforeTan = (px < CX) || ((px - tan2X) * d2x + (py - tan2Y) * d2y <= 0);
+                    bool inLeftLip = (py - CX) <= (px - CX) * 25 / 100;
+                    if (beforeTan && (px >= CX || inLeftLip)) {
+                        on = stadiumRing(px, py, 0, 0, W, 2 * CX, T);
+                    }
+                    if (!on && segContains(px, py, tan2X, tan2Y, tx2, ty2, HT)) {
+                        on = true;
+                    }
+                }
+                break;
+            case 3:
+                if (stadiumRing(px, py, inset3, 0, W - inset3, htop3, T)) {
+                    if (px >= c3Tx || (py - c3Ty) <= (px - c3Tx) * 25 / 100 || (px >= waistX0 && py >= mid3 - HT)) {
+                        on = true;
+                    }
+                }
+                if (!on && stadiumRing(px, py, 0, ybot3, W, hbot3, T)) {
+                    if (px >= c3Bx || (py - c3By) >= -(px - c3Bx) * 25 / 100 || (px >= waistX0 && py <= mid3 + HT)) {
+                        on = true;
+                    }
+                }
+                break;
+            case 4:
+                if ((px >= sx4_0 && px <= sx4_1) || (py >= barY0 && py <= barY1)) {
+                    on = true;
+                } else if (py <= barY1 && px <= sx4_1) {
+                    on = segContains(px, py, sx4_0 + (HT * 65) / 100, -(HT / 2),
+                                     (HT * 85) / 100, barY0 + (HT * 45) / 100, HT);
+                }
+                break;
+            case 5:
+                if (py <= T && px >= 2 && px <= W - 2) {
+                    on = true;
+                } else if (px >= 2 && px <= 2 + T && py <= bowl5Top + T) {
+                    on = true;
+                } else if (stadiumRing(px, py, 0, bowl5Top, W, hbot5, T)) {
+                    if (px >= c5Bx || py <= bowl5Top + T || (py - c5By) >= -(px - c5Bx) * 25 / 100) {
+                        on = true;
+                    }
+                }
+                if (!on && px >= 2 && px <= c5Bx && py >= bowl5Top && py <= bowl5Top + T) {
+                    on = true;
+                }
+                break;
+            case 6:
+            case 9: {
+                int32_t qx = digit == 6 ? px : (W - px);
+                int32_t qy = digit == 6 ? py : (H - py);
+                if (stadiumRing(qx, qy, 0, bowl6Y0, W, bowl6H, T)) {
+                    on = true;
+                } else if (qy <= tan6Y + HT && segContains(qx, qy, tan6X, tan6Y, top6X, top6Y, HT)) {
+                    on = true;
+                }
+                break;
+            }
+            case 7:
+                on = (py <= T) || segContains(px, py, W - HT, (T * 75) / 100, (W * 28) / 100, H + HT / 2, HT);
+                break;
+            case 8:
+                on = stadiumRing(px, py, inset8, 0, W - 2 * inset8, mid8 + HT, T) ||
+                     stadiumRing(px, py, 0, mid8 - HT, W, H - (mid8 - HT), T);
+                break;
+            }
+            if (on) d.drawPixel(x + col, y + row, SSD1306_WHITE);
         }
     }
 }
 
-static void drawBigPair(Adafruit_SSD1306 &d, int x, int y, int w, int h, int thick, int val) {
-    drawBigDigit(d, x, y, w, h, thick, val / 10);
-    drawBigDigit(d, x + w + 8, y, w, h, thick, val % 10);
+static void digitInkSpan(int w, int thick, int digit, int &left, int &span) {
+    if (digit != 1) { left = 0; span = w; return; }
+    int sx0 = (w - (thick * 2) / 3) / 2;
+    int right = sx0 + thick;
+    left = max(0, sx0 - (thick * 134) / 100);
+    span = right - left;
+}
+
+static void drawBigPair(Adafruit_SSD1306 &d, int cx, int y, int w, int h, int thick, int gap, int val) {
+    int d0 = (val / 10) % 10, d1 = val % 10;
+    int l0, s0, l1, s1;
+    digitInkSpan(w, thick, d0, l0, s0);
+    digitInkSpan(w, thick, d1, l1, s1);
+    int start = cx - (s0 + gap + s1) / 2;
+    drawBigDigit(d, start - l0, y, w, h, thick, d0);
+    drawBigDigit(d, start + s0 + gap - l1, y, w, h, thick, d1);
 }
 
 static void drawColonDots(Adafruit_SSD1306 &d, int cx, int y1, int y2, int r) {
@@ -2005,22 +2178,22 @@ void renderSpanClockTile(Adafruit_SSD1306 &d, uint8_t slot, uint8_t count, bool 
 
     switch (kind) {
     case SPAN_TILE_HH_DATE:
-        drawBigPair(d, 10, 2, 46, 42, 7, hh);
-        if (colon) drawColonDots(d, 121, 15, 31, 3);
+        drawBigPair(d, 56, 0, 38, 46, 7, 12, hh);
+        if (colon) drawColonDots(d, 119, 13, 33, 4);
         snprintf(buf, sizeof(buf), "%s %d", DAYS[wd], day);
         printAlignedText(d, 64, 50, 2, buf);
         break;
     case SPAN_TILE_MM_DATE:
-        drawBigPair(d, 14, 2, 46, 42, 7, mm);
+        drawBigPair(d, 64, 0, 38, 46, 7, 12, mm);
         snprintf(buf, sizeof(buf), "%s %d", MONTHS[mo], year);
         printAlignedText(d, 64, 50, 2, buf);
         break;
     case SPAN_TILE_HH:
-        drawBigPair(d, 14, 4, 46, 56, 8, hh);
+        drawBigPair(d, 64, 0, 44, 64, 9, 12, hh);
         break;
     case SPAN_TILE_MM_COLON:
-        if (colon) drawColonDots(d, 6, 20, 44, 3);
-        drawBigPair(d, 18, 4, 46, 56, 8, mm);
+        if (colon) drawColonDots(d, 7, 19, 44, 4);
+        drawBigPair(d, 72, 0, 44, 64, 9, 12, mm);
         break;
     case SPAN_TILE_DATE:
         printAlignedText(d, 64, 4, 2, DAYS[wd]);
@@ -2030,17 +2203,17 @@ void renderSpanClockTile(Adafruit_SSD1306 &d, uint8_t slot, uint8_t count, bool 
         printAlignedText(d, 64, 46, 2, buf);
         break;
     case SPAN_TILE_COLON_DATE:
-        if (colon) drawColonDots(d, 64, 11, 29, 5);
+        if (colon) drawColonDots(d, 64, 12, 33, 5);
         snprintf(buf, sizeof(buf), "%s %d %s", DAYS[wd], day, MONTHS[mo]);
-        printAlignedText(d, 64, 46, strlen(buf) <= 10 ? 2 : 1, buf);
+        printAlignedText(d, 64, 50, strlen(buf) <= 10 ? 2 : 1, buf);
         break;
     case SPAN_TILE_H2_COLON:
-        drawBigDigit(d, 26, 3, 56, 58, 9, hh % 10);
-        if (colon) drawColonDots(d, 114, 20, 44, 4);
+        drawBigDigit(d, 30, 0, 48, 64, 11, hh % 10);
+        if (colon) drawColonDots(d, 113, 19, 44, 5);
         break;
     case SPAN_TILE_M2_COLON:
-        drawBigDigit(d, 26, 3, 56, 58, 9, mm % 10);
-        if (colon) drawColonDots(d, 114, 20, 44, 4);
+        drawBigDigit(d, 30, 0, 48, 64, 11, mm % 10);
+        if (colon) drawColonDots(d, 113, 19, 44, 5);
         break;
     default: {
         int dig = kind == SPAN_TILE_H1 ? hh / 10
@@ -2048,7 +2221,7 @@ void renderSpanClockTile(Adafruit_SSD1306 &d, uint8_t slot, uint8_t count, bool 
                 : kind == SPAN_TILE_M1 ? mm / 10
                 : kind == SPAN_TILE_M2 ? mm % 10
                 : kind == SPAN_TILE_S1 ? ss / 10 : ss % 10;
-        drawBigDigit(d, 34, 3, 60, 58, 10, dig);
+        drawBigDigit(d, 40, 0, 48, 64, 11, dig);
         break;
     }
     }
