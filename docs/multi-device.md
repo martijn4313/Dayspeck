@@ -73,13 +73,15 @@ networks and networks with client isolation block peer UDP).
 - **Non-spanned screens:** while the Leader shows a single-device screen (such as the ride rating or the
   weather report), Followers stay synchronized on a clean clock + date view.
 - **Automatic fallback:** connected Followers do not poll Open-Meteo on their own. If a Follower does
-  not hear from its Leader for **15 seconds**, it falls back to its own local screen list and fetches
+  not hear from its Leader for **30 seconds**, it falls back to its own local screen list and fetches
   weather independently until the Leader returns.
 
 ## Sync protocol and security
 
-- Devices advertise themselves with compact UDP beacons on port `41327` (chip ID, hostname, role and a
-  4-byte SHA-256 fingerprint of the Group key—never the raw key).
+- Devices advertise themselves with compact UDP discovery beacons on port `41327` (chip ID, hostname,
+  role and a 4-byte SHA-256 fingerprint of the Group key—never the raw key). Connected Followers also
+  send periodic unicast keepalive beacons directly to their Leader so sync stays intact even when a
+  WiFi router drops multicast/broadcast frames.
 - State, Identify and touch-forwarding packets are exchanged unicast over UDP on port `41327` and are
   only sent or accepted when a valid Group key is set.
 - Each packet carries an 8-byte truncated SHA-256 authentication tag and an anti-replay sequence number

@@ -397,11 +397,11 @@ static void handleApiThresholds() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         JsonObject t = ensureObj(doc, "thresholds");
-        t["maxRainMm"] = rain;
-        t["maxWindKmh"] = wind;
-        t["minTempC"] = temp;
-        t["warnWindKmh"] = warn;
-        t["rainProbPct"] = prob;
+        jFlt(t, "maxRainMm", rain);
+        jFlt(t, "maxWindKmh", wind);
+        jFlt(t, "minTempC", temp);
+        jFlt(t, "warnWindKmh", warn);
+        jFlt(t, "rainProbPct", prob);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -443,16 +443,16 @@ static void handleApiKids() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         JsonObject o = ensureObj(doc, "kids");
-        o["hotFromC"] = hot;
-        o["shortsFromC"] = shorts;
-        o["sweaterBelowC"] = sweater;
-        o["coatBelowC"] = coat;
-        o["freezeBelowC"] = freeze;
-        o["windyGustKmh"] = gust;
-        o["evening"] = evening;
-        o["dinnerHour"] = dinner;
-        o["nightColumn"] = nightColumn;
-        o["umbrella"] = umbrella;
+        jFlt(o, "hotFromC", hot);
+        jFlt(o, "shortsFromC", shorts);
+        jFlt(o, "sweaterBelowC", sweater);
+        jFlt(o, "coatBelowC", coat);
+        jFlt(o, "freezeBelowC", freeze);
+        jFlt(o, "windyGustKmh", gust);
+        jStr(o, "evening", evening);
+        jInt(o, "dinnerHour", dinner);
+        jBool(o, "nightColumn", nightColumn);
+        jBool(o, "umbrella", umbrella);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -513,15 +513,16 @@ static void handleApiCountdown() {
         for (int i = 0; i < KIDS_MAX_BIRTHDAYS; i++) {
             if (b[i].month == 0) continue;
             JsonObject item = list.add<JsonObject>();
-            item["date"] = dates[i];
-            item["initial"] = b[i].initial ? String(b[i].initial) : String();
+            jStr(item, "date", dates[i]);
+            char ini[2] = { b[i].initial, '\0' };
+            jCStr(item, "initial", ini);
         }
-        o["halloween"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0;
-        o["sinterklaas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0;
-        o["intocht"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0;
-        o["christmas"] = (holidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0;
-        o["countdownDays"] = days;
-        o["journaal"] = journaalDate;   // "" = none
+        jBool(o, "halloween", (holidays & KIDS_HOLIDAY(KIDS_EVENT_HALLOWEEN)) != 0);
+        jBool(o, "sinterklaas", (holidays & KIDS_HOLIDAY(KIDS_EVENT_SINTERKLAAS)) != 0);
+        jBool(o, "intocht", (holidays & KIDS_HOLIDAY(KIDS_EVENT_INTOCHT)) != 0);
+        jBool(o, "christmas", (holidays & KIDS_HOLIDAY(KIDS_EVENT_CHRISTMAS)) != 0);
+        jInt(o, "countdownDays", days);
+        jStr(o, "journaal", journaalDate);   // "" = none
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -558,16 +559,17 @@ static void handleApiDisplay() {
     if (language != "en" && language != "nl") language = "en";
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["previewHr"] = preview;
+        JsonObject root = doc.is<JsonObject>() ? doc.as<JsonObject>() : doc.to<JsonObject>();
+        jInt(root, "previewHr", preview);
         JsonObject d = ensureObj(doc, "display");
-        d["dimAtNight"] = dim;
-        d["nightBrightness"] = nightPct;
-        d["sleepMinutes"] = sleepMin;
-        d["alwaysSleep"] = alwaysSleep;
-        d["touchEnabled"] = touchOn;
-        d["language"] = language;
-        d["quietStart"] = qStart;
-        d["quietEnd"] = qEnd;
+        jBool(d, "dimAtNight", dim);
+        jInt(d, "nightBrightness", nightPct);
+        jInt(d, "sleepMinutes", sleepMin);
+        jBool(d, "alwaysSleep", alwaysSleep);
+        jBool(d, "touchEnabled", touchOn);
+        jStr(d, "language", language);
+        jInt(d, "quietStart", qStart);
+        jInt(d, "quietEnd", qEnd);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -641,8 +643,8 @@ static void handleApiScreens() {
         for (int i = 0; i < tap.count; i++) t.add(screenName(tap.ids[i]));
         JsonArray h = screens["hold"].to<JsonArray>();
         for (int i = 0; i < hold.count; i++) h.add(screenName(hold.ids[i]));
-        screens["returnSeconds"] = returnSecs;
-        d["cycleSeconds"] = cycleSecs;
+        jInt(screens, "returnSeconds", returnSecs);
+        jInt(d, "cycleSeconds", cycleSecs);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -674,10 +676,11 @@ static void handleApiLocation() {
     if (name.length() > MAX_PLACE_NAME_LEN) name = name.substring(0, MAX_PLACE_NAME_LEN);
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["lat"] = lat;
-        doc["lon"] = lon;
-        doc["locationName"] = name;
-        doc["manualLocation"] = true;
+        JsonObject root = doc.is<JsonObject>() ? doc.as<JsonObject>() : doc.to<JsonObject>();
+        jFlt(root, "lat", lat);
+        jFlt(root, "lon", lon);
+        jStr(root, "locationName", name);
+        jBool(root, "manualLocation", true);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -744,8 +747,8 @@ static void handleApiWifiConfig() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         JsonObject w = ensureObj(doc, "wifi");
-        w["ssid"] = newSsid;
-        w["password"] = newPassword;
+        jStr(w, "ssid", newSsid);
+        jStr(w, "password", newPassword);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -801,10 +804,11 @@ static void handleApiWeatherConfig() {
     }
 
     bool saved = updateConfig([&](JsonDocument& doc) {
-        doc["weatherApiUrl"] = apiUrl;
-        doc["weatherModel"] = model;
-        doc["weatherUnits"] = units;
-        doc["weatherDebug"] = debug;
+        JsonObject root = doc.is<JsonObject>() ? doc.as<JsonObject>() : doc.to<JsonObject>();
+        jStr(root, "weatherApiUrl", apiUrl);
+        jStr(root, "weatherModel", model);
+        jStr(root, "weatherUnits", units);
+        jBool(root, "weatherDebug", debug);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -911,15 +915,15 @@ static void handleApiMulti() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         JsonObject m = doc["multi"].to<JsonObject>();
-        m["role"] = multiRoleName(newRole);
-        m["key"] = key;
+        jCStr(m, "role", multiRoleName(newRole));
+        jStr(m, "key", key);
         JsonArray arr = m["members"].to<JsonArray>();
         for (uint8_t i = 0; i < newCount; i++) {
             char buf[9];
             multiFormatId(newMembers[i].id, buf, sizeof(buf));
             JsonObject item = arr.add<JsonObject>();
-            item["id"] = buf;
-            item["name"] = newMembers[i].name;
+            jCStr(item, "id", buf);
+            jCStr(item, "name", newMembers[i].name);
         }
     });
     if (!saved) {
@@ -968,9 +972,9 @@ static bool saveSsidLocations() {
         JsonArray arr = doc["ssidLocations"].to<JsonArray>();
         for (const auto& l : ssidLocations) {
             JsonObject item = arr.add<JsonObject>();
-            item["ssid"] = l.ssid;
-            item["lat"] = l.lat;
-            item["lon"] = l.lon;
+            jStr(item, "ssid", l.ssid);
+            jFlt(item, "lat", l.lat);
+            jFlt(item, "lon", l.lon);
         }
     });
 }
@@ -1076,19 +1080,20 @@ static void handleApiHostname() {
 // Pull update status for the Firmware Update card
 static void handleApiOta() {
     JsonDocument doc;
-    doc["current"] = FW_VERSION;
-    doc["build"] = FW_GIT_HASH;
-    doc["variant"] = OTA_VARIANT;
-    doc["keySet"] = otaStatus.keySet;
-    doc["url"] = otaServerUrl;
-    doc["autoCheck"] = otaAutoCheck;
-    doc["checkedMinutesAgo"] = otaStatus.checked ? (long)((millis() - otaStatus.lastCheckMs) / 60000UL) : -1L;
-    doc["latest"] = otaStatus.latestVersion;
-    doc["notes"] = otaStatus.notes;
-    doc["available"] = otaStatus.available;
-    doc["size"] = otaStatus.size;
-    doc["freeSpace"] = otaFreeSpace();
-    doc["error"] = otaStatus.error;
+    JsonObject root = doc.to<JsonObject>();
+    jCStr(root, "current", FW_VERSION);
+    jCStr(root, "build", FW_GIT_HASH);
+    jCStr(root, "variant", OTA_VARIANT);
+    jBool(root, "keySet", otaStatus.keySet);
+    jStr(root, "url", otaServerUrl);
+    jBool(root, "autoCheck", otaAutoCheck);
+    jInt(root, "checkedMinutesAgo", otaStatus.checked ? (int)((millis() - otaStatus.lastCheckMs) / 60000UL) : -1);
+    jStr(root, "latest", otaStatus.latestVersion);
+    jStr(root, "notes", otaStatus.notes);
+    jBool(root, "available", otaStatus.available);
+    jUlong(root, "size", otaStatus.size);
+    jUlong(root, "freeSpace", otaFreeSpace());
+    jStr(root, "error", otaStatus.error);
     sendJson(200, doc);
 }
 
@@ -1135,8 +1140,8 @@ static void handleApiOtaSettings() {
 
     bool saved = updateConfig([&](JsonDocument& doc) {
         JsonObject ota = ensureObj(doc, "ota");
-        ota["url"] = url;
-        ota["autoCheck"] = autoCheck;
+        jStr(ota, "url", url);
+        jBool(ota, "autoCheck", autoCheck);
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
