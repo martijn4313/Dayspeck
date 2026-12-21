@@ -1300,17 +1300,26 @@ static void drawSmallPrecip(ScaledCanvas &d, int cx, bool snow, int level, unsig
 }
 
 // Fog: three bands of mist under the big cloud at cx, where the rain would fall, cut off outside xmin..xmax.
-// The mist hides what is behind it (the lower edge of the sun or moon). `pct` is how far the bands have spread
-// out from their middle (100: all the way), for mist that comes up or lifts.
+// The mist hides what is behind it (the lower edge of the sun or moon). `pct` is how much of it there is (100:
+// all): as the fog lifts the bands rise into the cloud, the lowest last, and as it forms they sink out of it,
+// the way rain leaves its cloud. The black behind the bands shrinks with them, so the sun or moon comes back
+// little by little.
 static void drawSmallFog(ScaledCanvas &d, int cx, int xmin = 0, int xmax = 127, int pct = 100) {
-    for (int i = -1; i < 3; i++) {                       // -1: the black behind the bands
-        int mid = cx + (i == 1 ? 3 : -2), half = i < 0 ? 14 : (10 * pct + 50) / 100;
-        int x0 = (i < 0 ? cx : mid) - half, x1 = (i < 0 ? cx : mid) + half;
-        if (x0 < xmin) x0 = xmin;
-        if (x1 > xmax) x1 = xmax;
-        if (x1 < x0) continue;
-        if (i < 0) d.fillRect(x0, 34, x1 - x0 + 1, 10, SSD1306_BLACK);
-        else d.drawFastHLine(x0, 36 + i * 3, x1 - x0 + 1, SSD1306_WHITE);
+    const int base = 34, lowest = 42;                    // the cloud's lower edge; the lowest band at 100%
+    int lift = (100 - pct) * 9 / 100;                    // 0..9 rows: the lowest band is gone at 9
+    if (lowest - lift < base) return;
+    int x0 = cx - 14, x1 = cx + 14;
+    if (x0 < xmin) x0 = xmin;
+    if (x1 > xmax) x1 = xmax;
+    if (x1 >= x0) d.fillRect(x0, base, x1 - x0 + 1, lowest - lift - base + 2, SSD1306_BLACK);
+    for (int i = 0; i < 3; i++) {
+        int y = 36 + i * 3 - lift;
+        if (y < base) continue;                          // up in the cloud: hidden by it
+        int mid = cx + (i == 1 ? 3 : -2);
+        int bx0 = mid - 10, bx1 = mid + 10;
+        if (bx0 < xmin) bx0 = xmin;
+        if (bx1 > xmax) bx1 = xmax;
+        if (bx1 >= bx0) d.drawFastHLine(bx0, y, bx1 - bx0 + 1, SSD1306_WHITE);
     }
 }
 
@@ -1455,6 +1464,9 @@ static __attribute__((noinline)) void drawTimelapse(ScaledCanvas &d, int cx, con
         int q = coverUp ? p : 100 - p;                  // 0: where partly cloudy has it, 100: over the sun
         int x = partlyX + (cx - partlyX) * q / 100, top = partlyTop;
         cloud(x, top);
+        // Fog turning partly cloudy: the mist lifts while its cloud slides off the sun. (Partly cloudy turning
+        // to fog brings no mist yet: it sinks out of the cloud from the hour on.)
+        if (coverDown && cur == KIDS_WEATHER_FOG) drawSmallFog(d, x, xmin, xmax, q);
         return;
     }
 
@@ -1495,7 +1507,7 @@ static __attribute__((noinline)) void drawTimelapse(ScaledCanvas &d, int cx, con
     bool wet = w == KIDS_WEATHER_RAIN || w == KIDS_WEATHER_STORM || w == KIDS_WEATHER_SNOW;
     bool prevWet = prev == KIDS_WEATHER_RAIN || prev == KIDS_WEATHER_STORM || prev == KIDS_WEATHER_SNOW;
     bool stayed = owner == (int)idx && (isBigCloud(prev) || prev == KIDS_WEATHER_PARTLY);   // the cloud was here
-    // Mist glides along with its cloud; under a cloud that stays it spreads out at the hour, or draws back in
+    // Mist glides along with its cloud; under a cloud that stays it sinks out of it at the hour, or rises into it
     int spread = within >= glideMs ? 100 : (int)(within * 100 / glideMs);
     if (w == KIDS_WEATHER_FOG) {
         drawSmallFog(d, bigX, xmin, xmax, stayed && prev != KIDS_WEATHER_FOG ? spread : 100);
