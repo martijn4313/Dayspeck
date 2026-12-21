@@ -58,17 +58,22 @@ jobs:
       - name: Build
         run: |
           pio run -e esp01_1m
+          pio run -e esp01_1m_bridge
           pio run -e esp01_1m -t buildfs
-          ld=$(sed -n 's/^board_build.ldscript *= *//p' platformio.ini)
+          ld=$(sed -n 's/^board_build.ldscript *= *//p' platformio.ini | head -n 1)
           python tools/ota_tool.py check-size --in .pio/build/esp01_1m/firmware.bin --ldscript "$ld"
+          python tools/ota_tool.py check-size --in .pio/build/esp01_1m_bridge/firmware.bin --ldscript "$ld" \
+            --next .pio/build/esp01_1m/firmware.bin --max-size 385024
 
       - name: Sign and write the manifest
         run: |
           key="$RUNNER_TEMP/ota.pem"
           fwbin=.pio/build/esp01_1m/firmware.bin
+          bridgebin=.pio/build/esp01_1m_bridge/firmware.bin
           mkdir dist
           # Over the air: gzip-compressed and signed. Serial flashing: the raw images.
           python tools/ota_tool.py sign --key "$key" --in "$fwbin" --out dist/dayspeck.bin.gz
+          python tools/ota_tool.py sign --key "$key" --in "$bridgebin" --out dist/dayspeck-bridge.bin.gz
           cp "$fwbin" dist/dayspeck-serial.bin
           cp .pio/build/esp01_1m/littlefs.bin dist/dayspeck-fs-serial.bin
           # Release notes on the device: the subject line of the annotated tag, if any

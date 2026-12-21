@@ -162,7 +162,15 @@ def cmd_check_size(args):
     update = len(gzip_aligned(image)) + 256 + 4
     free = free_update_space(len(image), args.ldscript)
     print(f"{args.input}: {len(image)} bytes, signed update {update} bytes, free for an update {free} bytes")
-    if update > free:
+    if args.max_size is not None and update > args.max_size:
+        raise SystemExit(f"signed update {update} bytes exceeds max size {args.max_size} bytes: make it smaller")
+    if args.next:
+        next_image = Path(args.next).read_bytes()
+        next_update = len(gzip_aligned(next_image)) + 256 + 4
+        print(f"{args.next}: signed update {next_update} bytes, free after {args.input} {free} bytes")
+        if next_update > free:
+            raise SystemExit("the next firmware is too large to fit over the air after this image")
+    elif update > free:
         raise SystemExit("the firmware is too large to be updated over the air: make it smaller")
 
 
@@ -229,6 +237,8 @@ def main(argv=None):
     p = sub.add_parser("check-size", help="check that an update of this size fits")
     p.add_argument("--in", dest="input", required=True)
     p.add_argument("--ldscript", required=True)
+    p.add_argument("--next", help="also require this follow-up firmware .bin to fit after flashing --in")
+    p.add_argument("--max-size", type=int, help="require the signed update of --in to fit within this byte limit")
     p.set_defaults(func=cmd_check_size)
 
     p = sub.add_parser("manifest", help="write the signed release manifest")

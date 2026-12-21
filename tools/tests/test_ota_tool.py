@@ -153,3 +153,23 @@ def test_check_size(tmp_path):
         ota_tool.main(["check-size", "--in", str(big), "--ldscript", "eagle.flash.1m64.ld"])
     with pytest.raises(SystemExit):
         ota_tool.main(["check-size", "--in", str(small), "--ldscript", "eagle.flash.4m.ld"])
+
+
+def test_check_size_max_size_and_next(tmp_path):
+    bridge = tmp_path / "bridge.bin"
+    bridge.write_bytes(b"\xe9" + bytes(500_000))
+    nxt = tmp_path / "full.bin"
+    nxt.write_bytes(b"\xe9" + bytes(2000))
+
+    bridge_signed = len(ota_tool.gzip_aligned(bridge.read_bytes())) + 256 + 4
+    ota_tool.main(["check-size", "--in", str(bridge), "--ldscript", "eagle.flash.1m64.ld",
+                   "--next", str(nxt), "--max-size", str(bridge_signed)])
+    with pytest.raises(SystemExit):
+        ota_tool.main(["check-size", "--in", str(bridge), "--ldscript", "eagle.flash.1m64.ld",
+                       "--max-size", str(bridge_signed - 1)])
+
+    huge_next = tmp_path / "huge.bin"
+    huge_next.write_bytes(os.urandom(500_000))
+    with pytest.raises(SystemExit):
+        ota_tool.main(["check-size", "--in", str(bridge), "--ldscript", "eagle.flash.1m64.ld",
+                       "--next", str(huge_next)])
