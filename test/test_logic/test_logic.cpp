@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <math.h>
 #include "motologic.h"
+#include "log_ring.h"
 
 static const RideThresholds T = { 2.0f, 60.0f, 5.0f, 40.0f, 50.0f };   // the config.h defaults
 
@@ -1264,6 +1265,36 @@ void test_day_parts_six_devices() {
     TEST_ASSERT_EQUAL(KIDS_PART_DINNER, p[5].part);
 }
 
+static void test_parse_decimal() {
+    float v = 0;
+    const struct { const char* text; float value; } GOOD[] = {
+        { "0", 0 }, { "-12", -12 }, { "+3", 3 }, { "51.5074", 51.5074f }, { "-0.1278", -0.1278f }, { ".5", 0.5f },
+        { "7.", 7 }, { "4.904138900000001", 4.9041389f }, { "100", 100 }, { "0.000000000001", 0 },
+    };
+    for (const auto& g : GOOD) {
+        TEST_ASSERT_TRUE_MESSAGE(parseDecimal(g.text, v), g.text);
+        TEST_ASSERT_FLOAT_WITHIN(0.000001f, g.value, v);
+    }
+    for (const char* bad : { "", "-", ".", "1.2.3", "12a", "1e5", "nan", "inf", "0x10", " 1", "1 ", "--1", "1,5", "99999999999" }) {
+        TEST_ASSERT_FALSE_MESSAGE(parseDecimal(bad, v), bad);
+    }
+    TEST_ASSERT_FALSE(parseDecimal(nullptr, v));
+}
+
+static void test_log_ring() {
+    // As logMessage() does: after every message the ring holds the latest ones, oldest first
+    int ring[4];
+    size_t head = 0, count = 0;
+    for (int n = 1; n <= 11; n++) {
+        ring[logWriteSlot(head, count, 4)] = n;
+        if (count < 4) count++;
+        else head = (head + 1) % 4;
+        for (size_t i = 0; i < count; i++) {
+            TEST_ASSERT_EQUAL(n - (int)count + 1 + (int)i, ring[logReadSlot(head, i, 4)]);
+        }
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_rate_ride_good);
@@ -1330,6 +1361,8 @@ int main(int, char**) {
     RUN_TEST(test_weather_report_needs_the_day);
     RUN_TEST(test_wrap_report);
     RUN_TEST(test_energy);
+    RUN_TEST(test_log_ring);
+    RUN_TEST(test_parse_decimal);
     RUN_TEST(test_span_layouts);
     RUN_TEST(test_day_parts_six_devices);
     return UNITY_END();

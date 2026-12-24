@@ -11,7 +11,7 @@ description: "First boot of the Dayspeck ESP8266 weather display: the setup WiFi
    The OLED shows the network name (**Dayspeck**), its password and `192.168.4.1`.
 2. Join that network and stay connected if the phone warns that it has no internet. Open
    `http://192.168.4.1` in a browser (include `http://`; there is no automatic login page). Sign in with user **`admin`** and the password
-   from the display. The default password is `moto` plus six hex digits derived from the chip ID.
+   from the display. The default password is random and different on every device.
 3. Enter your WiFi network in the *WiFi connection* card and save it. The device tries it for up to 30 seconds;
    the phone may disconnect from Dayspeck during this attempt. If the connection fails, reconnect to Dayspeck
    and correct the settings. If it succeeds, reconnect your phone to your own WiFi and open the device's

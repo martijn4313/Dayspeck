@@ -567,13 +567,14 @@ void renderSkylineCard(Adafruit_SSD1306 &display, bool isNight, int weatherCondi
 void renderBottomCard(Adafruit_SSD1306 &display, int weatherCondition, int windSpeed, float precipMm, bool isNight) {
     (void)weatherCondition;
     (void)isNight;
-    char buf[12];
+    char buf[24];
     display.setTextSize(1);
     display.setTextColor(SSD1306_WHITE);
     snprintf(buf, sizeof(buf), "%dkm/h", windSpeed);
     display.setCursor(WIND_TEXT_X, WIND_TEXT_Y);
     display.print(buf);
-    snprintf(buf, sizeof(buf), "%.1fmm", precipMm);
+    int tenths = (int)lroundf(precipMm * 10.0f);   // no %f: the build leaves float printf out
+    snprintf(buf, sizeof(buf), "%d.%dmm", tenths / 10, tenths % 10);
     display.setCursor(WIND_TEXT_X, PRECIP_TEXT_Y);
     display.print(buf);
 }

@@ -17,13 +17,14 @@ How it fits on an ESP-01 with 1 MB flash (details in the [OTA plan](https://gith
 - **Signed images**: the release workflow signs the manifest and every image with an RSA key.
   The device only installs an image whose signature matches the public key compiled into it, and
   only the exact image the signed manifest names. The relay does not need to be trusted.
-- **Compressed images**: updates are gzip-compressed; the bootloader unpacks them.
+- **Compressed images**: updates are gzip-compressed (with Zopfli, which packs a little tighter); the bootloader
+  unpacks them.
 - **64 KB filesystem** (`board_build.ldscript` in `platformio.ini`), so a compressed update fits next
   to the running firmware. CI fails if the firmware grows too large for that.
 
 ## One-time setup
 
-1. **Signing key.** Run `python tools/ota_tool.py keygen` (needs `pip install cryptography`). Keep
+1. **Signing key.** Run `python tools/ota_tool.py keygen` (needs `pip install cryptography zopfli`). Keep
    `ota_private.pem` safe and out of git (`*.pem` is ignored), add it as the repository secret
    `OTA_SIGNING_KEY` (`gh secret set OTA_SIGNING_KEY < ota_private.pem`), and commit the generated
    `firmware/include/ota_pubkey.h`. A build without that file cannot install pull updates.

@@ -282,13 +282,24 @@ bool multiDecodeInput(const uint8_t* buf, size_t len, const char* key, MultiSha2
     return true;
 }
 
-bool multiSeqFresh(uint32_t lastSeq, bool hasLast, uint32_t newSeq) {
-    if (!hasLast) return true;
-    if (newSeq == lastSeq) return false;
-    uint32_t delta = newSeq - lastSeq;   // unsigned wraparound arithmetic
-    // Reject stale packets inside a 64-step backward window (delta in [2^32 - 64 .. 2^32 - 1])
-    if (delta >= (uint32_t)(0u - 64u)) return false;
-    return true;
+// How far a is past b, across the wraparound
+static int32_t seqAhead(uint32_t a, uint32_t b) { return (int32_t)(a - b); }
+
+bool multiSeqFresh(uint32_t lastSeq, bool hasLast, uint32_t newSeq, uint32_t silentMs) {
+    if (!hasLast || seqAhead(newSeq, lastSeq) > 0) return true;
+    return newSeq != lastSeq && silentMs >= MULTI_SEQ_SILENCE_MS;
+}
+
+uint32_t multiNextInputSeq(uint32_t leaderSeq, uint32_t lastInputSeq) {
+    // Two touches between two state packets need different numbers. (Far ahead: the leader restarted.)
+    int32_t ahead = seqAhead(lastInputSeq, leaderSeq);
+    return ahead >= 0 && ahead < MULTI_INPUT_MAX_AHEAD ? lastInputSeq + 1 : leaderSeq;
+}
+
+bool multiInputFresh(uint32_t leaderSeq, uint32_t lastSeq, bool hasLast, uint32_t newSeq) {
+    int32_t ahead = seqAhead(newSeq, leaderSeq);
+    if (ahead > MULTI_INPUT_MAX_AHEAD || ahead < -MULTI_INPUT_MAX_AGE) return false;
+    return !hasLast || seqAhead(newSeq, lastSeq) > 0;
 }
 
 void multiPeerInit(MultiPeerTable& table) {
@@ -314,7 +325,7 @@ bool multiPeerUpsert(MultiPeerTable& table, const MultiBeacon& b, const uint8_t 
     }
     int idx = existing >= 0 ? existing : (empty >= 0 ? empty : oldest);
     MultiPeer& p = table.entries[idx];
-    if (existing >= 0 && !multiSeqFresh(p.lastBeaconSeq, p.hasBeaconSeq, b.seq)) {
+    if (existing >= 0 && !multiSeqFresh(p.lastBeaconSeq, p.hasBeaconSeq, b.seq, nowMs - p.lastSeenMs)) {
         return false;
     }
     p.used = true;

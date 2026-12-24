@@ -82,5 +82,10 @@ networks and networks with client isolation block peer UDP).
   4-byte SHA-256 fingerprint of the Group key—never the raw key).
 - State, Identify and touch-forwarding packets are exchanged unicast over UDP on port `41327` and are
   only sent or accepted when a valid Group key is set.
-- Each packet carries an 8-byte truncated SHA-256 authentication tag and an anti-replay sequence number
-  with reboot tolerance, so tampered packets or devices with another key are ignored.
+- Each of those packets carries an 8-byte truncated SHA-256 authentication tag, so tampered packets or devices with
+  another key are ignored. State and touch packets are numbered, and old numbers are refused, so a recorded touch
+  cannot be sent again. Two limits: once a Leader has been silent for 15 seconds (it may have restarted), a
+  recorded state packet is accepted until the Leader is back; and a recorded Identify packet can flash the
+  number again.
+- Beacons are not signed. Pick a long Group key: a short one can be guessed from the fingerprint.
+- Update all devices in a row together: touches on a Follower only reach a Leader with the same firmware.

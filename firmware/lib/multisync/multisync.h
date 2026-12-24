@@ -155,9 +155,18 @@ bool multiEncodeInput(const MultiInput& in, const char* key, MultiSha256Fn sha25
 bool multiDecodeInput(const uint8_t* buf, size_t len, const char* key, MultiSha256Fn sha256,
                       MultiInput& out);
 
-// Anti-replay + reboot-safe sequence check: rejects duplicates and backwards drift within 64 steps,
-// accepts normal forward increments and large jumps (when a device reboots with a fresh random seq).
-bool multiSeqFresh(uint32_t lastSeq, bool hasLast, uint32_t newSeq);
+// Anti-replay check of a sender's sequence number: only forward. A device that restarted has a new random number,
+// which may be lower: that is accepted once nothing newer was accepted from it for MULTI_SEQ_SILENCE_MS
+// (silentMs: how long ago the last one was).
+#define MULTI_SEQ_SILENCE_MS      15000UL
+bool multiSeqFresh(uint32_t lastSeq, bool hasLast, uint32_t newSeq, uint32_t silentMs);
+
+// Touches are rare, so silence says nothing there. A follower numbers them after the leader's latest state packet
+// instead, and the leader only takes numbers close to its own current one, each newer than the member's last.
+#define MULTI_INPUT_MAX_AGE       256
+#define MULTI_INPUT_MAX_AHEAD     16
+uint32_t multiNextInputSeq(uint32_t leaderSeq, uint32_t lastInputSeq);
+bool     multiInputFresh(uint32_t leaderSeq, uint32_t lastSeq, bool hasLast, uint32_t newSeq);
 
 // Discovered peer tracking table
 struct MultiPeer {

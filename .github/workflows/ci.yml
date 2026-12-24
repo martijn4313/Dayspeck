@@ -34,7 +34,7 @@ jobs:
           restore-keys: pio-${{ runner.os }}-
 
       - name: Install PlatformIO
-        run: pip install platformio cryptography pillow
+        run: pip install platformio==6.2.0 zopfli==0.4.3 cryptography pillow
 
       - name: Unit tests (host)
         run: pio test -e native

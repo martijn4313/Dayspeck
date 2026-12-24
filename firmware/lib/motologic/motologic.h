@@ -477,6 +477,10 @@ bool hostnameValid(const char* name);
 // True when `candidate` is a strictly newer version than `current`; false if either is invalid
 bool isNewerVersion(const char* candidate, const char* current);
 
+// A plain decimal number ("-12", "51.5074"), all of the text and nothing else (no exponent, no spaces). In place
+// of strtod(), which adds about 6 KB to the firmware.
+bool parseDecimal(const char* text, float& out);
+
 // Decode exactly `len` bytes from `2 * len` hex digits (either case) and nothing more
 bool hexToBytes(const char* hex, uint8_t* out, size_t len);
 

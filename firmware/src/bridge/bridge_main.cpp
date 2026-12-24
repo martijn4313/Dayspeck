@@ -153,6 +153,10 @@ static void loadBridgeConfig() {
                 if (pw.length() >= PASSWORD_MIN_LEN && pw.length() <= PASSWORD_MAX_LEN) {
                     adminPassword = pw;
                 }
+                String dflt = auth["defaultPassword"] | "";
+                if (dflt.length() >= PASSWORD_MIN_LEN && dflt.length() <= PASSWORD_MAX_LEN) {
+                    defaultPassword = dflt;
+                }
                 String host = root["hostname"] | "";
                 host.trim();
                 host.toLowerCase();

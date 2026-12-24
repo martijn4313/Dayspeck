@@ -9,6 +9,7 @@
 #include <ESP8266HTTPClient.h>
 #include <ArduinoJson.h>
 #include "json_io.h"
+#include "log_ring.h"
 
 #define FORECAST_DAYS        7
 #define FORECAST_HOURS       (FORECAST_DAYS * 24)
@@ -404,10 +405,7 @@ char getTomorrowRating() {
 
 // Logging system implementation
 void logMessage(const char* message) {
-    uint8_t idx = logHead;
-    if (logCount > 0) {
-        idx = (logHead + MAX_LOG_ENTRIES - logCount) % MAX_LOG_ENTRIES;
-    }
+    size_t idx = logWriteSlot(logHead, logCount, MAX_LOG_ENTRIES);
     snprintf(logBuffer[idx], 128, "[%lu] %s", millis(), message);
 
     if (logCount < MAX_LOG_ENTRIES) {
@@ -423,26 +421,5 @@ size_t getLogCount() {
 
 // i = 0 is the oldest entry
 const char* getLogEntry(size_t i) {
-    return logBuffer[(logHead + MAX_LOG_ENTRIES - logCount + i) % MAX_LOG_ENTRIES];
-}
-
-void getLogs(char* output, size_t maxLen) {
-    size_t pos = 0;
-    output[0] = '\0';
-
-    if (logCount == 0) {
-        return;
-    }
-
-    for (uint8_t i = 0; i < logCount && pos < maxLen - 1; i++) {
-        uint8_t idx = (logHead + MAX_LOG_ENTRIES - logCount + i) % MAX_LOG_ENTRIES;
-        size_t len = strlen(logBuffer[idx]);
-        if (pos + len + 2 < maxLen) {
-            if (pos > 0) {
-                output[pos++] = '\n';
-            }
-            strcpy(output + pos, logBuffer[idx]);
-            pos += len;
-        }
-    }
+    return logBuffer[logReadSlot(logHead, i, MAX_LOG_ENTRIES)];
 }
