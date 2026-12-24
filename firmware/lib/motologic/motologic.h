@@ -296,6 +296,9 @@ int mapWeatherCode(int code, float windKmh, float warnWindKmh);
 // the moment itself, so the ones at the start.
 int hourWeatherCode(int atStart, int atEnd);
 
+// The rain now as mm per hour, like the forecast: the API gives what fell in its last interval (15 minutes)
+float rainPerHour(float mm, int intervalSeconds);
+
 // Temperature trend 'u' (rising), 'd' (falling) or 'f' (flat) from now to a few hours later; NAN = flat
 char temperatureTrend(float now, float later);
 

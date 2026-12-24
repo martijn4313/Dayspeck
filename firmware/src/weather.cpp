@@ -132,7 +132,9 @@ static bool parseForecast(JsonDocument& doc) {
     // --- Current conditions ---
     WeatherData w = currentWeather;
     if (current["temperature_2m"].is<float>())   w.tempC = current["temperature_2m"].as<float>();
-    if (current["precipitation"].is<float>())    w.precipMm = current["precipitation"].as<float>();
+    if (current["precipitation"].is<float>()) {
+        w.precipMm = rainPerHour(current["precipitation"].as<float>(), current["interval"] | 900);
+    }
     if (current["wind_speed_10m"].is<float>())   w.windKmh = current["wind_speed_10m"].as<float>();
     if (current["wind_gusts_10m"].is<float>())   w.gustKmh = current["wind_gusts_10m"].as<float>();
     if (current["weather_code"].is<int>()) {

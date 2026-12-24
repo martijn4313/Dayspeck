@@ -348,6 +348,10 @@ int hourWeatherCode(int atStart, int atEnd) {
     return atEnd >= 51 || atStart >= 51 || atStart < 0 ? atEnd : atStart;
 }
 
+float rainPerHour(float mm, int intervalSeconds) {
+    return intervalSeconds > 0 && intervalSeconds < 3600 ? mm * 3600.0f / intervalSeconds : mm;
+}
+
 char temperatureTrend(float now, float later) {
     if (isnan(now) || isnan(later)) return 'f';
     if (later - now >= 1.0f) return 'u';
