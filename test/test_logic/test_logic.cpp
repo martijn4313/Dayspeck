@@ -141,6 +141,16 @@ void test_weather_codes() {
 }
 
 void test_wind_overrides_only_dry_weather() {
+    // The code of an hour, from the ones at its start and end
+    TEST_ASSERT_EQUAL(61, hourWeatherCode(3, 61));        // rain in this hour is reported at its end
+    TEST_ASSERT_EQUAL(3, hourWeatherCode(61, 3));         // that rain fell before it
+    TEST_ASSERT_EQUAL(63, hourWeatherCode(61, 63));
+    TEST_ASSERT_EQUAL(45, hourWeatherCode(45, 2));        // clouds and fog: as it starts
+    TEST_ASSERT_EQUAL(2, hourWeatherCode(-1, 2));
+    TEST_ASSERT_EQUAL(1, hourWeatherCode(1, -1));
+    TEST_ASSERT_EQUAL(-1, hourWeatherCode(61, -1));
+    TEST_ASSERT_EQUAL(-1, hourWeatherCode(-1, -1));
+
     TEST_ASSERT_EQUAL(WEATHER_WIND, mapWeatherCode(0, 30, 25));
     TEST_ASSERT_EQUAL(WEATHER_WIND, mapWeatherCode(2, 30, 25));
     TEST_ASSERT_EQUAL(WEATHER_RAIN, mapWeatherCode(61, 30, 25));

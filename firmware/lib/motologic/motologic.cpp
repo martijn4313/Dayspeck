@@ -343,6 +343,11 @@ int mapWeatherCode(int code, float windKmh, float warnWindKmh) {
     return condition;
 }
 
+int hourWeatherCode(int atStart, int atEnd) {
+    if (atEnd < 0) return atStart >= 51 ? -1 : atStart;     // the rain at its start fell before it
+    return atEnd >= 51 || atStart >= 51 || atStart < 0 ? atEnd : atStart;
+}
+
 char temperatureTrend(float now, float later) {
     if (isnan(now) || isnan(later)) return 'f';
     if (later - now >= 1.0f) return 'u';
