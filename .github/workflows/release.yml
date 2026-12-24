@@ -29,7 +29,7 @@ jobs:
           restore-keys: pio-${{ runner.os }}-
 
       - name: Install
-        run: pip install platformio -r tools/requirements-dev.txt
+        run: pip install platformio==6.2.0 -r tools/requirements-dev.txt
 
       - name: Tag matches FW_VERSION
         run: |

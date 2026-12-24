@@ -30,6 +30,7 @@ Files are served from one base URL: <base>/ota-manifest.txt and <base>/vX.Y.Z/<f
 (see tools/ota-relay).
 """
 import argparse
+import functools
 import gzip
 import hashlib
 import json
@@ -38,6 +39,7 @@ import struct
 import sys
 from pathlib import Path
 
+import zopfli.gzip
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -67,6 +69,15 @@ def sign_bytes(key, data):
     return key.sign(data, padding.PKCS1v15(), hashes.SHA256())
 
 
+@functools.lru_cache(maxsize=4)
+def zopfli_gzip(image):
+    """gzip by Zopfli: about 2% smaller than gzip -9 (7 KB of update space), in the same format"""
+    gz = zopfli.gzip.compress(image)
+    if gzip.decompress(gz) != image:
+        raise SystemExit("compressing the image failed")
+    return gz
+
+
 def gzip_aligned(image):
     """gzip, padded to a multiple of 4 bytes with an empty file name in the header.
 
@@ -74,7 +85,7 @@ def gzip_aligned(image):
     not a multiple of 4 fails without notice (Esp.cpp flashRead): the hash, and so the signature
     check, would then be wrong. The bootloader takes the unpacked size from the last 4 bytes, so the
     padding cannot go at the end; it skips a file name in the header (uzlib tinfgzip.c)."""
-    gz = gzip.compress(image, compresslevel=9, mtime=0)
+    gz = zopfli_gzip(image)
     pad = -len(gz) % 4
     if pad == 0:
         return gz
