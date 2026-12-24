@@ -247,7 +247,7 @@ static bool handleIncomingPacket() {
         MultiState s;
         if (!multiDecodeState(buf, (size_t)n, multiKey.c_str(), multiSha256, s) || s.senderId == self) return true;
         if (followerHaveState && s.senderId == followerState.senderId &&
-            !multiSeqFresh(followerLastSeq, followerHasSeq, s.seq)) {
+            !multiSeqFresh(followerLastSeq, followerHasSeq, s.seq, (uint32_t)(millis() - followerLastRxMs))) {
             return true;
         }
         bool changed = !followerHaveState ||
@@ -281,7 +281,7 @@ static bool handleIncomingPacket() {
             if (multiMembers[i].id == in.senderId) { idx = i; break; }
         }
         if (idx < 0) return true;
-        if (!multiSeqFresh(memberInputSeq[idx], memberHasInputSeq[idx], in.seq)) return true;
+        if (!multiInputFresh(txSeq, memberInputSeq[idx], memberHasInputSeq[idx], in.seq)) return true;
         memberInputSeq[idx] = in.seq;
         memberHasInputSeq[idx] = true;
         pendingRemoteTouch = (in.event == MULTI_INPUT_HOLD) ? TOUCH_LONG : TOUCH_SHORT;
@@ -400,7 +400,9 @@ void multiFollowerNow(uint32_t& epochSec, uint16_t& subSecMs, unsigned long& ani
 
 void multiSendInput(uint8_t event) {
     if (!udpRunning || !multiFollowerSynced() || !multiKeyValid(multiKey.c_str())) return;
-    MultiInput in = { multiSelfId(), ++txSeq, event };
+    static uint32_t lastInputSeq = 0;
+    lastInputSeq = multiNextInputSeq(followerLastSeq, lastInputSeq);
+    MultiInput in = { multiSelfId(), lastInputSeq, event };
     uint8_t wire[MULTI_INPUT_WIRE_LEN];
     size_t len = 0;
     if (!multiEncodeInput(in, multiKey.c_str(), multiSha256, wire, sizeof(wire), len)) return;

@@ -232,12 +232,25 @@ void test_identify_and_input_roundtrip() {
 }
 
 void test_seq_freshness_and_peer_table() {
-    TEST_ASSERT_TRUE(multiSeqFresh(0, false, 0));
-    TEST_ASSERT_FALSE(multiSeqFresh(100, true, 100));   // duplicate
-    TEST_ASSERT_FALSE(multiSeqFresh(100, true, 95));    // old within window
-    TEST_ASSERT_TRUE(multiSeqFresh(100, true, 101));    // forward
-    TEST_ASSERT_TRUE(multiSeqFresh(0xFFFFFFFEu, true, 2)); // wraparound forward
-    TEST_ASSERT_TRUE(multiSeqFresh(1000, true, 10));    // rebooted sender with fresh seq
+    TEST_ASSERT_TRUE(multiSeqFresh(0, false, 0, 0));
+    TEST_ASSERT_FALSE(multiSeqFresh(100, true, 100, 60000));    // duplicate
+    TEST_ASSERT_FALSE(multiSeqFresh(100, true, 95, 0));         // old
+    TEST_ASSERT_FALSE(multiSeqFresh(1000, true, 10, 14999));    // much older: a replay while the sender is active
+    TEST_ASSERT_TRUE(multiSeqFresh(1000, true, 10, 15000));     // a restarted sender, after its silence
+    TEST_ASSERT_TRUE(multiSeqFresh(100, true, 101, 0));         // forward
+    TEST_ASSERT_TRUE(multiSeqFresh(0xFFFFFFFEu, true, 2, 0));   // forward across the wraparound
+
+    // Touches: numbered after the leader's state packets
+    TEST_ASSERT_EQUAL_UINT32(5000, multiNextInputSeq(5000, 0));
+    TEST_ASSERT_EQUAL_UINT32(5001, multiNextInputSeq(5000, 5000));   // a second touch before the next state
+    TEST_ASSERT_EQUAL_UINT32(70, multiNextInputSeq(70, 5001));       // the leader restarted lower
+    TEST_ASSERT_TRUE(multiInputFresh(5004, 0, false, 5000));
+    TEST_ASSERT_TRUE(multiInputFresh(5000, 5000, true, 5001));
+    TEST_ASSERT_FALSE(multiInputFresh(5004, 5000, true, 5000));      // sent twice: once is enough
+    TEST_ASSERT_FALSE(multiInputFresh(9000, 5000, true, 4000));      // replayed
+    TEST_ASSERT_FALSE(multiInputFresh(9000, 0, false, 5000));        // replayed after the leader forgot the member
+    TEST_ASSERT_FALSE(multiInputFresh(5000, 0, false, 5017));        // from the future
+    TEST_ASSERT_TRUE(multiInputFresh(3, 0xFFFFFFF0u, true, 0xFFFFFFFEu));   // across the wraparound
 
     MultiPeerTable t;
     multiPeerInit(t);
