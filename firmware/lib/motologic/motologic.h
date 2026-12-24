@@ -291,6 +291,14 @@ KidsCountdown nextKidsCountdown(int year, int month, int day, const KidsBirthday
 // Map an Open-Meteo WMO weather code (plus wind) to a display condition
 int mapWeatherCode(int code, float windKmh, float warnWindKmh);
 
+// The weather code of the hour between two forecast times, from the codes at its start and its end (-1 = missing).
+// A rain or snow code is about the hour before its time, so the one at the end counts; clouds and fog are those of
+// the moment itself, so the ones at the start.
+int hourWeatherCode(int atStart, int atEnd);
+
+// The rain now as mm per hour, like the forecast: the API gives what fell in its last interval (15 minutes)
+float rainPerHour(float mm, int intervalSeconds);
+
 // Temperature trend 'u' (rising), 'd' (falling) or 'f' (flat) from now to a few hours later; NAN = flat
 char temperatureTrend(float now, float later);
 

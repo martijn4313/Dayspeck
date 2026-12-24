@@ -21,7 +21,7 @@ struct WeatherData {
     float tempC;        // Temperature in Celsius
     float windKmh;      // Wind speed in km/h
     float gustKmh;      // Wind gusts in km/h
-    float precipMm;     // Precipitation in mm
+    float precipMm;     // Precipitation now, in mm per hour
     int   condition;    // WEATHER_CLEAR, WEATHER_RAIN, WEATHER_SNOW, WEATHER_WIND
     char  trend;        // 'u' (up), 'd' (down), 'f' (flat)
     int   code;         // WMO weather code (kids variant picture)

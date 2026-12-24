@@ -101,6 +101,13 @@ struct WindowResult {
     int  score;     // -1 when the window cannot be ridden or has no data
 };
 
+// Open-Meteo gives the temperature at an hour, but the rain (sum), the rain chance and the gusts (maximum) of the
+// hour before it: what falls between 14:00 and 15:00 is in the element of 15:00. This is element `hour` of such an
+// array, for the hour that starts there.
+static float hourAhead(JsonArray arr, size_t hour) {
+    return valueAt(arr, hour + 1);
+}
+
 // Rate one ride window: [startHour, startHour + hours) of forecast day `day`
 static WindowResult rateJsonWindow(JsonArray temps, JsonArray precips, JsonArray gusts, JsonArray probs,
                                    int day, RideWindow w) {
@@ -109,9 +116,9 @@ static WindowResult rateJsonWindow(JsonArray temps, JsonArray precips, JsonArray
     size_t first = (size_t)day * 24 + w.startHour;
     for (size_t i = 0; i < n; i++) {
         t[i] = valueAt(temps, first + i);
-        p[i] = valueAt(precips, first + i);
-        g[i] = valueAt(gusts, first + i);
-        pr[i] = valueAt(probs, first + i);
+        p[i] = hourAhead(precips, first + i);
+        g[i] = hourAhead(gusts, first + i);
+        pr[i] = hourAhead(probs, first + i);
     }
     WindowResult r;
     r.rating = rateWindow(thresholds(), t, p, g, pr, n);
@@ -131,7 +138,9 @@ static bool parseForecast(JsonDocument& doc) {
     // --- Current conditions ---
     WeatherData w = currentWeather;
     if (current["temperature_2m"].is<float>())   w.tempC = current["temperature_2m"].as<float>();
-    if (current["precipitation"].is<float>())    w.precipMm = current["precipitation"].as<float>();
+    if (current["precipitation"].is<float>()) {
+        w.precipMm = rainPerHour(current["precipitation"].as<float>(), current["interval"] | 900);
+    }
     if (current["wind_speed_10m"].is<float>())   w.windKmh = current["wind_speed_10m"].as<float>();
     if (current["wind_gusts_10m"].is<float>())   w.gustKmh = current["wind_gusts_10m"].as<float>();
     if (current["weather_code"].is<int>()) {
@@ -185,16 +194,17 @@ static bool parseForecast(JsonDocument& doc) {
         size_t keep = 0;
         for (; keep < HOURLY_KEEP && (size_t)(startIdx + keep) < temps.size(); keep++) {
             float t = valueAt(temps, startIdx + keep);
-            float p = valueAt(precips, startIdx + keep);
-            float g = valueAt(gusts, startIdx + keep);
-            float pr = valueAt(probs, startIdx + keep);
+            float p = hourAhead(precips, startIdx + keep);
+            float g = hourAhead(gusts, startIdx + keep);
+            float pr = hourAhead(probs, startIdx + keep);
+            int code = hourWeatherCode(codes[startIdx + keep] | -1, codes[startIdx + keep + 1] | -1);
             HourSlice& h = hourSlices[keep];
             h.valid = !isnan(t) || !isnan(g);
             h.tempC = isnan(t) ? 0 : (int8_t)constrain((int)lroundf(t), -127, 127);
             h.rainTenthMm = isnan(p) ? 0 : (uint8_t)constrain((int)lroundf(p * 10.0f), 0, 255);
             h.gustKmh = isnan(g) ? 0 : (uint8_t)constrain((int)lroundf(g), 0, 254);
             h.rainProb = isnan(pr) ? 255 : (uint8_t)constrain((int)lroundf(pr), 0, 100);
-            h.code = codes[startIdx + keep].is<int>() ? (uint8_t)constrain(codes[startIdx + keep].as<int>(), 0, 254) : 255;
+            h.code = code >= 0 ? (uint8_t)constrain(code, 0, 254) : 255;
         }
         hourlyCount = keep;
         hourlyStartEpoch = day0 + (time_t)startIdx * 3600;

@@ -15,7 +15,7 @@ How the rating is worked out is on its own page: [how the ride rating works](rid
 - **Right half:** a little village with the temperature and a trend arrow, and the sun or the moon above it.
   The street lamp is lit at night. The weather shows in the scene itself: rain falls and splashes on the
   pavement, snow drifts, and the wind blows (see below). The wind speed and the rain are written on the
-  street at the bottom.
+  street at the bottom: the `mm` is the rain falling now, per hour.
 - **Today or tomorrow:** `ride` shows today, and tomorrow from the *Tomorrow from (hour)* setting on (17 in the
   shipped `config.json`, 24 = never); `rideOther` shows the other day. With the Rider preset a tap switches between the two.
 - **Status marks:** signal bars at the bottom of the left half (a cross when offline), `TMR` while tomorrow
