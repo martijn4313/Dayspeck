@@ -32,10 +32,12 @@ Pi, serves one small JSON document, and the display reads it over plain HTTP.
    `http://raspberrypi.local/energy.json` should work too: the display asks for it with one multicast query,
    which the Pi answers, but if that answer gets lost the read fails until the next try.
 2. In the web UI, under *Energy monitor*, fill in that address and save.
-3. Add `heatpump`, `solar` or `energy` to a [screen list](screens.md).
+3. Add `heatpump`, `solar` or `energy` to a [screen list](screens.md), or the
+   [solar flower](lively-screens.md#the-solar-flower-flower), `flower`.
 
 The display reads the document every 15 seconds while one of these screens is shown, and not at all
-otherwise (after a failed read it waits 30 seconds). When it has had no answer for 3 minutes, the screens say
+otherwise (after a failed read it waits 30 seconds). Only with the
+[solar flower](lively-screens.md#the-solar-flower-flower) in a screen list it also reads it every 15 minutes. When it has had no answer for 3 minutes, the screens say
 so, with the address they try; without an address they say the energy monitor is not set up. *Last read* on the
 card in the web UI says how long ago it worked, or what went wrong. The words on the screens follow
 *Language* under *Display*, the temperatures *Units*.

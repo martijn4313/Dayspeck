@@ -143,7 +143,7 @@ void test_state_roundtrip_tamper_and_wrong_key() {
     s.seq = 0x01020304u;
     s.slot = 2;
     s.count = 4;
-    s.mode = MULTI_MODE_BOTH;
+    s.mode = MULTI_MODE_TRAIN;   // the highest mode there is
     s.flags = MULTI_STATE_TIME_VALID | MULTI_STATE_WEATHER_OK | MULTI_STATE_NL | MULTI_STATE_AUTUMN_LEAF;
     s.contrast = 26;
     s.windKmh = 48;

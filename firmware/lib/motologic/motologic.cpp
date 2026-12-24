@@ -683,7 +683,8 @@ size_t fitReport(const WeatherReport& r, char (*lines)[REPORT_COLS + 1], size_t 
 
 static const char* const SCREEN_NAMES[SCREEN_COUNT] = {
     "ride", "rideOther", "week", "hours", "clock", "weather", "clothes", "countdown", "report", "village",
-    "rideHours", "cat", "heatpump", "solar", "energy", "spanClock", "spanWeather", "spanBoth"
+    "rideHours", "cat", "heatpump", "solar", "energy", "spanClock", "spanWeather", "spanBoth",
+    "moon", "sun", "rain", "flower", "aquarium", "spanTrain"
 };
 
 uint8_t spanClockTileKind(uint8_t slot, uint8_t count) {
@@ -967,6 +968,94 @@ bool hexToBytes(const char* hex, uint8_t* out, size_t len) {
         out[i] = (uint8_t)(hi << 4 | lo);
     }
     return hex[2 * len] == '\0';
+}
+
+// ---- The lively scenes ----
+
+static const uint32_t MOON_CYCLE_S = 2551443;        // 29.53 days
+
+float moonPhase(uint32_t unixTime) {
+    const uint32_t NEW_MOON = 947168400;              // 6 January 2000, 14:20 UTC: where the average cycle starts
+    if (unixTime < NEW_MOON) return 0;
+    return (float)((unixTime - NEW_MOON) % MOON_CYCLE_S) / MOON_CYCLE_S;
+}
+
+int nightsUntilPhase(float phase, float target) {
+    float part = target - phase;
+    if (part < 0) part += 1;
+    float nights = part * 29.53f;
+    return nights > 29.03f ? 0 : (int)lroundf(nights);   // less than half a night ago: still tonight
+}
+
+int villageWindows(bool night, int minutesSinceSunset, int localMinute) {
+    if (!night) return 0;
+    int lit = VILLAGE_WINDOWS;
+    if (localMinute >= 6 * 60 && localMinute < 12 * 60) {
+        lit = 1 + (localMinute - 6 * 60) / 8;
+    } else {
+        if (minutesSinceSunset >= 0) lit = 1 + minutesSinceSunset / 5;
+        if (lit > VILLAGE_WINDOWS) lit = VILLAGE_WINDOWS;
+        int late = localMinute >= 22 * 60 ? localMinute - 22 * 60 : localMinute < 6 * 60 ? localMinute + 120 : 0;
+        int left = VILLAGE_WINDOWS - late / 12;
+        if (left < lit) lit = left;
+    }
+    return lit < 1 ? 1 : lit > VILLAGE_WINDOWS ? VILLAGE_WINDOWS : lit;
+}
+
+SunPath sunPath(long now, long sunrise, long sunset, long utcOffsetSeconds) {
+    SunPath p = { false, false, 0, 0, 0, 0 };
+    if (sunrise <= 0 || sunset <= sunrise || now <= 0) return p;
+    long days = now >= sunrise ? (now - sunrise) / 86400 : -1 - (sunrise - 1 - now) / 86400;
+    long from = sunrise + days * 86400, to = sunset + days * 86400;
+    if (now > to) {                                   // after sunset: to the next sunrise
+        p.night = true;
+        from = to;
+        to = sunrise + (days + 1) * 86400;
+    }
+    if (to <= from) return p;                         // the sun does not set
+    p.valid = true;
+    p.progress = (float)(now - from) / (float)(to - from);
+    p.minutesLeft = (int)((to - now + 59) / 60);
+    p.fromMinute = (int)((from + utcOffsetSeconds) % 86400 / 60);
+    p.toMinute = (int)((to + utcOffsetSeconds) % 86400 / 60);
+    return p;
+}
+
+RainOutlook rainOutlook(const uint8_t quarters[RAIN_QUARTERS], int minutesIntoFirst) {
+    RainOutlook o = { quarters[0] >= RAIN_WET, -1 };
+    for (int i = 1; i < RAIN_QUARTERS; i++) {
+        if ((quarters[i] >= RAIN_WET) == o.wetNow) continue;
+        int minutes = (i * 15 - minutesIntoFirst + 2) / 5 * 5;
+        o.changeInMin = minutes < 5 ? 5 : minutes;
+        break;
+    }
+    return o;
+}
+
+void solarRecordUpdate(SolarRecord& r, int32_t day, int32_t wh) {
+    if (day != r.day) {
+        if (r.today > r.best) r.best = r.today;
+        r.today = 0;
+        r.day = day;
+    }
+    if (wh > r.today) r.today = wh;
+}
+
+float solarGrowth(const SolarRecord& r, int32_t wh) {
+    int32_t full = r.best > 0 ? r.best : 10000;
+    float g = wh > 0 ? (float)wh / full : 0;
+    return g > 1 ? 1 : g;
+}
+
+bool solarIsRecord(const SolarRecord& r, int32_t wh) { return r.best > 0 && wh > r.best; }
+
+int trainFront(unsigned long elapsedMs, uint8_t count) {
+    if (count < 1) count = 1;
+    // From just out of sight on the left until its last carriage is gone, at 6 px a frame, and a pause of 4 s
+    int way = count * TRAIN_TILE_PX + 170;
+    int round = way / 6 + 60;
+    int frame = (int)(elapsedMs / 66 % (unsigned long)round);
+    return -48 + frame * 6;
 }
 
 // ---- Energy monitor ----

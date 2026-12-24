@@ -24,6 +24,12 @@ VIEW_CLOCK = "clock"      # time and date
 DAY_LETTERS = "SMTWTFS"   # Sunday first, like the firmware
 
 
+# scenes.cpp: the windows (in the village picture) and the chimneys (on the display)
+VILLAGE_WINDOWS = [(20, 26, 2, 2), (5, 7, 3, 2), (41, 22, 2, 4), (26, 26, 3, 2), (20, 32, 4, 2),
+                   (12, 7, 2, 2), (23, 26, 2, 2), (10, 13, 4, 2), (9, 7, 2, 2)]
+VILLAGE_CHIMNEYS = [(91, 24), (111, 21)]
+
+
 @dataclass
 class Hour:
     """One forecast hour (mirrors the firmware's HourSlice)."""
@@ -142,6 +148,16 @@ class SceneComposer:
         SceneComposer._compose_bottom_card(canvas, state)
 
     @staticmethod
+    def _village_life(canvas: OLEDCanvas, night: bool):
+        """drawVillageLife (scenes.cpp): the windows, all lit at night, and the chimneys (no smoke: a mild day)."""
+        for x, y, w, h in VILLAGE_WINDOWS:
+            canvas.fill_rect(SCENE_X + x, SCENE_Y + y, w, h, night)
+            canvas.set_pixel(SCENE_X + x, SCENE_Y + y + h - 1, True)
+        for x, y in VILLAGE_CHIMNEYS:
+            canvas.fill_rect(x, y, 4, 6, True)
+            canvas.fill_rect(x + 1, y + 1, 2, 4, False)
+
+    @staticmethod
     def _compose_skyline_card(canvas: OLEDCanvas, state: SceneState):
         """renderSkylineCard: the village scene with sun or moon, weather effects and the temperature."""
         scene = state.scene_night_bmp if state.night and state.scene_night_bmp else state.scene_day_bmp
@@ -160,6 +176,9 @@ class SceneComposer:
                 canvas.blit(MOON_X, MOON_Y, state.moon_bmp)
         elif state.sun_bmp:
             canvas.blit(SUN_X, SUN_Y, state.sun_bmp)
+
+        if scene:
+            SceneComposer._village_life(canvas, state.night)
 
         gusts_on = state.weather == "wind"
         leaves_on = SceneComposer.leaves_blowing(state)

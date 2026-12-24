@@ -12,7 +12,8 @@ extern String energyUrl;   // config.json energyUrl; empty = not set up
 
 // Read the document when it is due: only while `showing` (an energy screen is on), every ENERGY_REFRESH_MS
 // (ENERGY_RETRY_MS after a failure). Blocks for up to ENERGY_TIMEOUT_MS. True when new data arrived.
-bool energyFetchIfDue(bool showing);
+// background: also every ENERGY_BACKGROUND_MS while no energy screen is on.
+bool energyFetchIfDue(bool showing, bool background);
 void energyForget();                        // the address changed: drop the data, read again when shown
 
 const EnergyData& energyData();

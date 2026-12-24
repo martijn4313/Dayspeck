@@ -36,6 +36,12 @@ time_t lastUpdateEpoch = 0;
 static time_t apiEpochAtFetch = 0;      // the API's clock at the last fetch (valid without NTP)
 static unsigned long fetchMillis = 0;
 
+// Rain by the quarter of an hour (hundredths of a mm), from the quarter of the last fetch, for the rain screen
+#define RAIN_KEEP 24
+static uint8_t rainSlices[RAIN_KEEP];
+static size_t rainCount = 0;
+static time_t rainStartEpoch = 0;
+
 // Current weather data
 static WeatherData currentWeather = { 0, 0, 0, 0, WEATHER_CLEAR, 'f', 0 };
 
@@ -199,6 +205,18 @@ static bool parseForecast(JsonDocument& doc) {
         logMessage("Weather API: hourly forecast incomplete, weekly ratings not updated");
     }
 
+    // --- Rain by the quarter (optional: another forecast server may not have it) ---
+    JsonArray rain = doc["minutely_15"]["precipitation"];
+    rainStartEpoch = doc["minutely_15"]["time"][0] | 0L;
+    rainCount = 0;
+    if (rainStartEpoch > 0) {
+        for (JsonVariant v : rain) {
+            if (rainCount >= RAIN_KEEP) break;
+            float mm = v.is<float>() ? v.as<float>() : 0;
+            rainSlices[rainCount++] = (uint8_t)constrain((int)lroundf(mm * 100.0f), 0, 255);
+        }
+    }
+
     currentWeather = w;
     utcOffsetSeconds = offset;
     forecastDay0 = day0;
@@ -232,6 +250,8 @@ unsigned long fetchWeather(float lat, float lon) {
     url += "&current=temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code";
     url += "&hourly=temperature_2m,precipitation,precipitation_probability,wind_gusts_10m,weather_code";
     url += "&daily=sunrise,sunset";
+    url += "&minutely_15=precipitation&forecast_minutely_15=";
+    url += String(RAIN_KEEP);
     url += "&forecast_days=7&timezone=auto&timeformat=unixtime";
     if (weatherModel == "knmi_seamless") url += "&models=knmi_seamless";
     // Data is always requested in metric units (thresholds are metric); the display converts
@@ -278,6 +298,9 @@ unsigned long fetchWeather(float lat, float lon) {
         filter["hourly"]["wind_gusts_10m"][0] = true;
         filter["hourly"]["precipitation_probability"][0] = true;
         filter["hourly"]["weather_code"][0] = true;   // the kids screens' pictures
+
+        filter["minutely_15"]["time"][0] = true;
+        filter["minutely_15"]["precipitation"][0] = true;
 
         JsonDocument doc;
         DeserializationError error = parseJsonStream(doc, http.getStream(), &filter);
@@ -350,6 +373,16 @@ size_t getUpcomingHours(const HourSlice*& first, time_t& firstEpoch) {
     first = hourSlices + offset;
     firstEpoch = hourlyStartEpoch + (time_t)offset * 3600;
     return hourlyCount - offset;
+}
+
+bool getRainQuarters(uint8_t out[RAIN_QUARTERS], int& minutesIntoFirst) {
+    long since = (long)(nowEstimate() - rainStartEpoch);
+    if (rainCount == 0 || since < 0) return false;
+    size_t first = (size_t)(since / 900) + 1;   // a value is the sum of the 15 minutes before its time
+    if (first + RAIN_QUARTERS > rainCount) return false;   // too old
+    memcpy(out, rainSlices + first, RAIN_QUARTERS);
+    minutesIntoFirst = (int)(since % 900 / 60);
+    return true;
 }
 
 int getBestLeave(int& hourLocal) {

@@ -10,6 +10,7 @@
 #include "config.h"
 #include "display.h"
 #include "motologic.h"
+#include "scenes.h"
 
 unsigned long hostMillis = 0;
 static unsigned long seedValue = 1;
@@ -253,6 +254,7 @@ static void village(const VillageScene& s, int windFrames) {
     hostSeed(5);
     bool gusts = s.condition == WEATHER_WIND;
     for (int i = 0; i < windFrames; i++) updateWindAnimation(s.windKmh, gusts, true);
+    villageLife = VillageLife{ true, (uint8_t)(s.night ? 6 : 0), o.tempC < 15, false, 0.32f, false, 12 };
     renderKidsVillageView(d, col, any, s.night, s.condition, 0, s.windKmh, s.temp, s.trend);
 }
 
@@ -551,6 +553,49 @@ static void multiScreens() {
     frame("multi-identify", 1);
 }
 
+// ---- The lively scenes (scenes.cpp) ------------------------------------------------------------------------
+
+static void rideVillage(bool night, int windows, float phase, int windKmh, int condition, const char* temp, bool thunder,
+                        unsigned long f) {
+    villageLife = VillageLife{ true, (uint8_t)windows, !thunder, thunder, phase, false, f };
+    renderPrimaryView(d, BADGE_CHECK, night, condition, 0, windKmh, temp, 'f', 0);
+}
+
+static void livelyScenes() {
+    initWindAnimation(WIND_AREA_RIDE);
+    rideVillage(false, 0, 0.12f, 3, WEATHER_CLEAR, "8C", false, 12);   frame("village-evening", 0);
+    rideVillage(true, 5, 0.12f, 8, WEATHER_CLEAR, "6C", false, 12);    frame("village-evening", 1);
+    rideVillage(true, 9, 0.5f, 25, WEATHER_CLEAR, "5C", false, 12);    frame("village-evening", 2);
+    // Dusk: the windows light up; then a thunderstorm
+    for (int f = 0; f < 90; f++) { rideVillage(f >= 15, f < 15 ? 0 : 1 + (f - 15) / 8, 0.35f, 8, WEATHER_CLEAR, "8C", false, f); frame("village-anim", f); }
+    for (int f = 0; f < 120; f++) { rideVillage(true, 9, 0.35f, 8, WEATHER_CLEAR, "14C", true, f); if (f % 2 == 0) frame("village-anim", 90 + f / 2); }
+    villageLife = VillageLife{};
+
+    static const float MOONS[4] = { 0.12f, 0.25f, 0.5f, 0.83f };
+    for (int i = 0; i < 4; i++) { renderMoonView(d, MOONS[i], false, i % 2 == 1); frame("moon", i); }
+
+    const long rise = 1798182720L, set = rise + 7 * 3600 + 43 * 60;    // Amsterdam, late December
+    renderSunView(d, sunPath(rise + 3000, rise, set, 3600), 0.32f, false, false);   frame("sun-path", 0);
+    renderSunView(d, sunPath(rise + 17000, rise, set, 3600), 0.32f, false, true);   frame("sun-path", 1);
+    renderSunView(d, sunPath(set + 17000, rise, set, 3600), 0.32f, false, false);   frame("sun-path", 2);
+
+    const uint8_t showers[RAIN_QUARTERS] = { 15, 60, 110, 30, 0, 0, 12, 48 };
+    for (int f = 0; f < 26; f++) { renderRainView(d, showers, 5, f, false); frame("rain-anim", f); }
+
+    renderFlowerView(d, 900, 0.05f, false, 0, false);    frame("flower", 0);
+    renderFlowerView(d, 8400, 0.55f, false, 0, true);    frame("flower", 1);
+    renderFlowerView(d, 21600, 1, true, 0, false);       frame("flower", 2);
+    for (int f = 0; f < 128; f++) {
+        float g = f < 64 ? f / 64.0f : 1;
+        renderFlowerView(d, (int32_t)(g * 21600), g, f >= 64, f, false);
+        frame("flower-anim", f);
+    }
+    renderAquariumView(d, 5, false, 130);                frame("aquarium", 0);
+    renderAquariumView(d, 5, true, 130);                 frame("aquarium", 1);
+    for (int f = 0; f < 150; f++) { renderAquariumView(d, 4, false, f); frame("aquarium-anim", f); }
+    for (int f = 0; f < 105; f++) for (int s = 0; s < 3; s++) { renderTrainTile(d, s, 3, f * 66UL); frame("train-anim", f * 3 + s); }
+}
+
 int main() {
     bootInfo();
     rideHours();
@@ -561,5 +606,6 @@ int main() {
     reports();
     energyScreens();
     multiScreens();
+    livelyScenes();
     return 0;
 }

@@ -24,7 +24,7 @@ is deliberately small and plain.
 
 ## The request the display sends
 
-Every 15 seconds while one of those screens is shown (30 s after a failed read), and never otherwise:
+Every 15 seconds while one of those screens is shown (30 s after a failed read), and every 15 minutes while the solar flower is in a screen list:
 
 ```
 GET /energy.json HTTP/1.0

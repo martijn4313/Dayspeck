@@ -25,6 +25,7 @@
 #define MULTI_MODE_CLOCK          1
 #define MULTI_MODE_WEATHER        2
 #define MULTI_MODE_BOTH           3
+#define MULTI_MODE_TRAIN          4
 
 // Packet types
 #define MULTI_PKT_BEACON          1

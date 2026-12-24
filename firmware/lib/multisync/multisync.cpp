@@ -207,7 +207,7 @@ bool multiDecodeState(const uint8_t* buf, size_t len, const char* key, MultiSha2
     }
     uint8_t mode = buf[14] & 0x0F;
     uint8_t weatherCount = (buf[14] >> 4) & 0x0F;
-    if (mode > MULTI_MODE_BOTH || weatherCount > MULTI_MAX_DEVICES) return false;
+    if (mode > MULTI_MODE_TRAIN || weatherCount > MULTI_MAX_DEVICES) return false;
     memset(&out, 0, sizeof(out));
     out.senderId = senderId;
     out.seq = seq;

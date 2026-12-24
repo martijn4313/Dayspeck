@@ -447,7 +447,7 @@ function updateScreenCards() {
     ['weather', 'clothes', 'village', 'report', 'spanWeather', 'spanBoth'].some(n => used.includes(n)) ? '' : 'none';
   document.getElementById('countdownCard').style.display = used.includes('countdown') ? '' : 'none';
   document.getElementById('energyCard').style.display =
-    ['heatpump', 'solar', 'energy'].some(n => used.includes(n)) ? '' : 'none';
+    ['heatpump', 'solar', 'energy', 'flower'].some(n => used.includes(n)) ? '' : 'none';
 }
 
 let multiSelfId = '', multiSelfName = '', multiMemberList = [], multiPeerList = [];
@@ -628,12 +628,14 @@ const SCREENS = [
   ['hours', 'Next hours'], ['rideHours', 'Ride hours'], ['clock', 'Clock'], ['village', 'Village with outfit'],
   ['weather', 'Weather in pictures'], ['clothes', 'Clothes'], ['countdown', 'Countdown'], ['report', 'Weather report'],
   ['cat', 'Lucky cat'], ['heatpump', 'Heat pump'], ['solar', 'Solar'], ['energy', 'Energy flow'],
-  ['spanClock', 'Span: Clock'], ['spanWeather', 'Span: Weather'], ['spanBoth', 'Span: Clock + Weather']
+  ['flower', 'Solar flower'], ['moon', 'Moon'], ['sun', 'Path of the sun'], ['rain', 'Rain, next 2 hours'], ['aquarium', 'Aquarium'],
+  ['spanClock', 'Span: Clock'], ['spanWeather', 'Span: Weather'], ['spanBoth', 'Span: Clock + Weather'],
+  ['spanTrain', 'Span: Train']
 ];
 const PRESETS = {
   rider: { tap: ['ride', 'rideOther'], hold: ['week', 'hours', 'clock'] },
   kids: { tap: ['village', 'weather', 'clothes', 'countdown'], hold: ['report'] },
-  multi: { tap: ['spanBoth', 'spanClock', 'spanWeather'], hold: ['ride', 'report'] }
+  multi: { tap: ['spanBoth', 'spanClock', 'spanWeather', 'spanTrain'], hold: ['ride', 'report'] }
 };
 const MAX_SLOTS = 6;
 function refreshSlots(boxId, edited = false) {

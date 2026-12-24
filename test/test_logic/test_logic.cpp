@@ -1281,6 +1281,97 @@ static void test_parse_decimal() {
     TEST_ASSERT_FALSE(parseDecimal(nullptr, v));
 }
 
+static void test_moon() {
+    // Known moons: by the average cycle they are right to within 14 hours
+    const float HOURS14 = 14 / (29.53f * 24);
+    TEST_ASSERT_FLOAT_WITHIN(HOURS14, 0.5f, moonPhase(1736807220u));    // full, 13 January 2025 22:27 UTC
+    TEST_ASSERT_FLOAT_WITHIN(HOURS14, 0.5f, moonPhase(1772537880u));    // full, 3 March 2026 11:38 UTC
+    float p = moonPhase(1786556220u);                                   // new, 12 August 2026 17:37 UTC (a solar eclipse)
+    TEST_ASSERT_TRUE(p < HOURS14 || p > 1 - HOURS14);
+    TEST_ASSERT_EQUAL(0, nightsUntilPhase(0.5f, 0.5f));
+    TEST_ASSERT_EQUAL(0, nightsUntilPhase(0.51f, 0.5f));      // just past: still tonight
+    for (int hour = 0; hour < 24; hour++) {                   // whenever it is full, one evening says "tonight"
+        int evenings = 0;
+        for (int day = -3; day <= 3; day++) {
+            float phase = 0.5f + (day * 24 + 20 - hour) / (29.53f * 24);
+            if (nightsUntilPhase(phase, 0.5f) == 0) evenings++;
+        }
+        TEST_ASSERT_TRUE(evenings == 1 || evenings == 2);
+    }
+    TEST_ASSERT_EQUAL(7, nightsUntilPhase(0.25f, 0.5f));
+    TEST_ASSERT_EQUAL(5, nightsUntilPhase(0.83f, 0.0f));
+}
+
+static void test_village_windows() {
+    TEST_ASSERT_EQUAL(0, villageWindows(false, -1, 720));
+    TEST_ASSERT_EQUAL(1, villageWindows(true, 0, 1000));
+    TEST_ASSERT_EQUAL(4, villageWindows(true, 15, 1015));
+    TEST_ASSERT_EQUAL(9, villageWindows(true, 200, 1200));
+    TEST_ASSERT_EQUAL(9, villageWindows(true, -1, 1200));     // sunset unknown
+    TEST_ASSERT_EQUAL(4, villageWindows(true, 300, 23 * 60)); // going to bed
+    TEST_ASSERT_EQUAL(1, villageWindows(true, 500, 3 * 60));  // somebody is still up
+    TEST_ASSERT_EQUAL(1, villageWindows(true, 800, 6 * 60));
+    TEST_ASSERT_EQUAL(5, villageWindows(true, 832, 6 * 60 + 32));
+}
+
+static void test_sun_path() {
+    const long day = 1766275200L, rise = day + 7 * 3600 + 48 * 60, set = day + 15 * 3600 + 30 * 60;   // UTC
+    SunPath p = sunPath(rise, rise, set, 3600);
+    TEST_ASSERT_TRUE(p.valid && !p.night);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0, p.progress);
+    TEST_ASSERT_EQUAL(462, p.minutesLeft);
+    TEST_ASSERT_EQUAL(8 * 60 + 48, p.fromMinute);
+    TEST_ASSERT_EQUAL(16 * 60 + 30, p.toMinute);
+    p = sunPath(rise + 86400 + 231 * 60, rise, set, 3600);    // the next day, with yesterday's times
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.5f, p.progress);
+    p = sunPath(set + 60, rise, set, 3600);
+    TEST_ASSERT_TRUE(p.valid && p.night);
+    TEST_ASSERT_EQUAL(16 * 60 + 30, p.fromMinute);
+    TEST_ASSERT_EQUAL(8 * 60 + 48, p.toMinute);
+    p = sunPath(rise - 3600, rise, set, 3600);                // before today's sunrise
+    TEST_ASSERT_TRUE(p.valid && p.night);
+    TEST_ASSERT_EQUAL(60, p.minutesLeft);
+    TEST_ASSERT_FALSE(sunPath(rise, 0, 0, 0).valid);
+    TEST_ASSERT_FALSE(sunPath(rise, rise, rise, 0).valid);    // polar night
+}
+
+static void test_rain_outlook() {
+    const uint8_t shower[8] = { 48, 48, 8, 0, 0, 0, 10, 48 };
+    const uint8_t dry[8] = { 0, 0, 4, 0, 0, 0, 0, 0 }, wet[8] = { 9, 9, 9, 9, 9, 9, 9, 9 };
+    TEST_ASSERT_TRUE(rainOutlook(shower, 0).wetNow);
+    TEST_ASSERT_EQUAL(45, rainOutlook(shower, 0).changeInMin);
+    TEST_ASSERT_EQUAL(35, rainOutlook(shower, 11).changeInMin);
+    TEST_ASSERT_EQUAL(30, rainOutlook(shower, 14).changeInMin);
+    TEST_ASSERT_FALSE(rainOutlook(dry, 5).wetNow);
+    TEST_ASSERT_EQUAL(-1, rainOutlook(dry, 5).changeInMin);
+    TEST_ASSERT_EQUAL(-1, rainOutlook(wet, 5).changeInMin);
+}
+
+static void test_solar_record() {
+    SolarRecord r = { 0, 0, 0 };
+    solarRecordUpdate(r, 100, 8000);
+    TEST_ASSERT_FALSE(solarIsRecord(r, 8000));                // the first day: nothing to beat
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.8f, solarGrowth(r, 8000));
+    solarRecordUpdate(r, 101, 500);
+    TEST_ASSERT_EQUAL(8000, r.best);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0625f, solarGrowth(r, 500));
+    solarRecordUpdate(r, 101, 9000);
+    TEST_ASSERT_TRUE(solarIsRecord(r, 9000));
+    TEST_ASSERT_EQUAL(8000, r.best);                          // so it stays a record for the rest of the day
+    solarRecordUpdate(r, 102, 0);
+    TEST_ASSERT_EQUAL(9000, r.best);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0, solarGrowth(r, -1));
+}
+
+static void test_train() {
+    for (int count = 1; count <= 6; count++) {
+        TEST_ASSERT_EQUAL(-48, trainFront(0, count));         // out of sight on the left
+        int far = 0;
+        for (unsigned long t = 0; t < 20000; t += 66) if (trainFront(t, count) > far) far = trainFront(t, count);
+        TEST_ASSERT_TRUE(far - 36 - 2 * 34 > (count - 1) * TRAIN_TILE_PX + 128);   // the last carriage left the row
+    }
+}
+
 static void test_log_ring() {
     // As logMessage() does: after every message the ring holds the latest ones, oldest first
     int ring[4];
@@ -1362,6 +1453,12 @@ int main(int, char**) {
     RUN_TEST(test_wrap_report);
     RUN_TEST(test_energy);
     RUN_TEST(test_log_ring);
+    RUN_TEST(test_moon);
+    RUN_TEST(test_village_windows);
+    RUN_TEST(test_sun_path);
+    RUN_TEST(test_rain_outlook);
+    RUN_TEST(test_solar_record);
+    RUN_TEST(test_train);
     RUN_TEST(test_parse_decimal);
     RUN_TEST(test_span_layouts);
     RUN_TEST(test_day_parts_six_devices);
