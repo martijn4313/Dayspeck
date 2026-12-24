@@ -73,6 +73,8 @@ size_t getUpcomingHours(const HourSlice*& first, time_t& firstEpoch);
 
 // Best time to leave within the next 12 hours (a 2 hour ride, daytime only, never one rated "don't ride"):
 // LEAVE_* (motologic.h). LEAVE_AT sets `hourLocal`, the local start hour.
+// The rain of the coming two hours; false without (recent) data. The first quarter is the current one.
+bool getRainQuarters(uint8_t out[RAIN_QUARTERS], int& minutesIntoFirst);
 int getBestLeave(int& hourLocal);
 
 // Ride rating (RIDE_*) of a single forecast hour, by the ride thresholds

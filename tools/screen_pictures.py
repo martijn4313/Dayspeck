@@ -29,6 +29,7 @@ from docs_screenshots import GAP, SCREEN_H, SCREEN_W, row, save_gif  # noqa: E40
 ROOT = Path(__file__).resolve().parent.parent
 HOST = ROOT / "tools" / "screenshots_host"
 SOURCES = [HOST / "screens.cpp", ROOT / "firmware" / "src" / "display.cpp",
+           ROOT / "firmware" / "src" / "scenes.cpp",
            ROOT / "firmware" / "lib" / "motologic" / "motologic.cpp"]
 
 
@@ -94,14 +95,26 @@ def main():
               "energy-heatpump": 2, "energy-solar": 3, "energy-flow": 2, "energy-missing": 2,
               "kids-countdown": 3,
               "kids-village": 3, "report": 2, "ride-hours": 3,
-              "multi-clock": 4, "multi-weather": 3, "multi-both": 4, "multi-identify": 2}
+              "multi-clock": 4, "multi-weather": 3, "multi-both": 4, "multi-identify": 2,
+              "village-evening": 3, "moon": 2, "sun-path": 3, "flower": 3, "aquarium": 2}
     for name, columns in layout.items():
         grid(screens[name], columns).save(out / f"{name}.png", optimize=True)
         print("wrote", out / f"{name}.png")
     for name in ("kids-wind", "report-wind", "kids-rain", "kids-snow", "kids-timelapse", "lucky-cat",
-                 "energy-flow-anim"):
+                 "energy-flow-anim", "village-anim", "rain-anim", "flower-anim", "aquarium-anim"):
         save_gif([device_image(f, scale=3) for f in pictures[name]], out / f"{name}.gif")
         print("wrote", out / f"{name}.gif")
+
+    # the train crosses three displays; the gap is what its landscape hides (TRAIN_TILE_PX: 24 px)
+    row_frames = []
+    for i in range(0, len(pictures["train-anim"]), 3):
+        tiles = [device_image(f, scale=3) for f in pictures["train-anim"][i:i + 3]]
+        strip = Image.new("RGBA", (152 * 3 * 2 + tiles[0].width, tiles[0].height), (255, 255, 255, 255))
+        for k, tile in enumerate(tiles):
+            strip.paste(tile, (152 * 3 * k, 0), tile)
+        row_frames.append(strip)
+    save_gif(row_frames, out / "train-anim.gif")
+    print("wrote", out / "train-anim.gif")
 
     # hero: the ride rating, the village, the weather in pictures and the weather report
     ride = Image.open(ROOT / "docs" / "images" / "rider-today.png").convert("RGBA").crop((0, 0, SCREEN_W, SCREEN_H))

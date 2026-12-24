@@ -27,6 +27,7 @@ is all set in the web page of the device, so changing your mind needs no new bui
 | [Multi-device row](multi-device.md) | Put 2–6 displays side by side on the same WiFi to span a big clock or parts-of-day weather symbols across the whole row |
 | [Clock](clock-and-cat.md#the-clock-clock) | The time and the date |
 | [Lucky cat](clock-and-cat.md#the-lucky-cat-cat) | A beckoning maneki-neko for good fortune, with the temperature |
+| [Moon, sun, rain and more](lively-screens.md) | Tonight's moon, the daylight left, rain in the next two hours, a flower that grows with your solar yield, an aquarium, and a train across several displays |
 
 A few combinations, to give you ideas (see [Your own display](screens.md) for how to set them up):
 

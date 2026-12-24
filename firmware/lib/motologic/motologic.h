@@ -355,7 +355,13 @@ size_t fitReport(const WeatherReport& r, char (*lines)[REPORT_COLS + 1], size_t 
 #define SCREEN_SPAN_CLOCK  15  // multi-device: clock spanned across devices
 #define SCREEN_SPAN_WEATHER 16 // multi-device: weather in symbols spanned across devices
 #define SCREEN_SPAN_BOTH   17  // multi-device: clock on the left, weather symbols on the right
-#define SCREEN_COUNT      18
+#define SCREEN_MOON       18   // tonight's moon, and the nights until it is full or new
+#define SCREEN_SUN        19   // the sun's path from sunrise to sunset, and the daylight left
+#define SCREEN_RAIN       20   // the rain of the next two hours, by the quarter
+#define SCREEN_FLOWER     21   // a flower that grows with today's solar yield, from the energy monitor
+#define SCREEN_AQUARIUM   22   // fish, more of them when it is warm
+#define SCREEN_SPAN_TRAIN 23   // multi-device: a train crossing the row (also on one display)
+#define SCREEN_COUNT      24
 #define MAX_SCREEN_SLOTS   6
 
 // Multi-device spanned layouts (2-6 devices; count <= 1 falls back to single-device)
@@ -402,6 +408,50 @@ struct ScreenNav {
 int       screenAt(ScreenNav nav, const ScreenList& tap, const ScreenList& hold);
 ScreenNav screenNextTap(ScreenNav nav, const ScreenList& tap, uint32_t available);    // also the auto cycle
 ScreenNav screenNextHold(ScreenNav nav, const ScreenList& tap, const ScreenList& hold, uint32_t available);
+
+// ---- The lively scenes (drawn by scenes.cpp) ----
+// The moon's age as a part of its cycle: 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter. By the average
+// cycle, so up to about 14 hours off.
+float moonPhase(uint32_t unixTime);
+int   nightsUntilPhase(float phase, float target);   // whole nights, 0 = tonight
+
+// Lit windows in the village: none by day, one more every 5 minutes after sunset, going out again from 22:00
+// (one always stays on), and on again from 6:00 until sunrise
+#define VILLAGE_WINDOWS 9
+int villageWindows(bool night, int minutesSinceSunset, int localMinute);
+
+struct SunPath {
+    bool  valid;                    // false without a sunrise and sunset (not known yet, or a polar day or night)
+    bool  night;
+    float progress;                 // 0..1 of the way from sunrise to sunset, or by night to the next sunrise
+    int   minutesLeft;
+    int   fromMinute, toMinute;     // local minutes after midnight
+};
+// Sunrise and sunset of some recent day (unix time), as for isNightAt()
+SunPath sunPath(long now, long sunrise, long sunset, long utcOffsetSeconds);
+
+// Rain by the quarter of an hour, in hundredths of a mm
+#define RAIN_QUARTERS 8
+#define RAIN_WET      5             // 0.05 mm in a quarter: 0.2 mm an hour, wet as on the kids screens
+struct RainOutlook {
+    bool wetNow;
+    int  changeInMin;               // until it gets dry or starts to rain, to 5 minutes; -1: not in these two hours
+};
+RainOutlook rainOutlook(const uint8_t quarters[RAIN_QUARTERS], int minutesIntoFirst);
+
+// The best solar day, for the flower. `day` is the local day number (days since 1970).
+struct SolarRecord {
+    int32_t day;                    // the day of today; 0 = nothing yet
+    int32_t today;                  // the most seen today, Wh
+    int32_t best;                   // the best day before today, Wh; 0 = none yet
+};
+void  solarRecordUpdate(SolarRecord& r, int32_t day, int32_t wh);
+float solarGrowth(const SolarRecord& r, int32_t wh);         // 0..1 (without a best day yet: of 10 kWh)
+bool  solarIsRecord(const SolarRecord& r, int32_t wh);
+
+// The train: 24 px of landscape are hidden between two displays, about the width of the enclosures there
+#define TRAIN_TILE_PX  152
+int trainFront(unsigned long elapsedMs, uint8_t count);      // the engine's place; it comes back after a pause
 
 // ---- Energy monitor ----
 // One JSON document on the local network (docs/energy.md) with the heat pump, the solar panels, the grid and

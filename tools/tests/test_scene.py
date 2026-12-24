@@ -9,7 +9,7 @@ from bitmaptool.constants import (
     LEAF_MAX_Y, PRECIP_TEXT_Y, SCENE_H, SCENE_W, SCENE_X, SCENE_Y, WIND_AREA_X_END, WIND_AREA_X_START,
     WIND_AREA_Y_SPAN, WIND_AREA_Y_TOP, WIND_TEXT_X, WIND_TEXT_Y,
 )
-from bitmaptool.scene import SceneComposer, SceneState, VIEW_HOURLY, VIEW_WEEKLY
+from bitmaptool.scene import SceneComposer, SceneState, VIEW_HOURLY, VIEW_WEEKLY, VILLAGE_CHIMNEYS, VILLAGE_WINDOWS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -64,8 +64,10 @@ def test_night_uses_the_night_scene_and_stars_stay_above_it():
     c_night = render(night=True, scene_day_bmp=day, scene_night_bmp=night)
     assert c_night.pixels[SCENE_Y + 5][SCENE_X + 5]
     assert not render(night=False, scene_day_bmp=day, scene_night_bmp=night).pixels[SCENE_Y + 5][SCENE_X + 5]
-    # the four stars sit in the strip above the scene, so the only lit pixel inside it is the art's own
-    assert lit(c_night, 65, SCENE_Y, 127, WIND_TEXT_Y - 1) == 1
+    # the four stars sit in the strip above the scene: inside it are only the lit windows, the chimneys and the art
+    windows = sum(w * h for _, _, w, h in VILLAGE_WINDOWS)
+    chimneys = 16 * len(VILLAGE_CHIMNEYS)
+    assert lit(c_night, 65, SCENE_Y, 127, WIND_TEXT_Y - 1) == windows + chimneys + 1
     assert lit(c_night, 65, 0, 127, SCENE_Y - 1) >= 1
 
 

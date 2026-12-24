@@ -32,9 +32,9 @@ static void fail(const char* what) {
     logMessage(buf);
 }
 
-bool energyFetchIfDue(bool showing) {
-    if (!showing || energyUrl.length() == 0 || WiFi.status() != WL_CONNECTED) return false;
-    unsigned long wait = lastFailed ? ENERGY_RETRY_MS : ENERGY_REFRESH_MS;
+bool energyFetchIfDue(bool showing, bool background) {
+    if (!(showing || background) || energyUrl.length() == 0 || WiFi.status() != WL_CONNECTED) return false;
+    unsigned long wait = !showing ? ENERGY_BACKGROUND_MS : lastFailed ? ENERGY_RETRY_MS : ENERGY_REFRESH_MS;
     if (tried && millis() - lastTryMs < wait) return false;
     tried = true;
     lastTryMs = millis();

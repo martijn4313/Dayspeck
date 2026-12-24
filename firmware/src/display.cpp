@@ -4,6 +4,7 @@
 #include "display.h"
 #include "bitmaps.h"
 #include "weather.h"
+#include "scenes.h"
 
 // Rain animation state
 static RainDrop rainDrops[MAX_RAIN_DROPS];
@@ -513,6 +514,9 @@ void renderSkylineCard(Adafruit_SSD1306 &display, bool isNight, int weatherCondi
         display.drawBitmap(SUN_X, SUN_Y, sun_bmp, SUN_BMP_W, SUN_BMP_H, SSD1306_WHITE);
     }
     
+    // The windows, the chimneys and their smoke, the moon's phase, lightning
+    drawVillageLife(display, isNight, windSpeed);
+
     // Layer 3: draw weather effect based on weatherCondition
     if (weatherCondition == WEATHER_RAIN) {
         // Use animated sprite rain if intensity > 0, else procedural
@@ -2667,7 +2671,7 @@ void renderEnergyMissingView(Adafruit_SSD1306 &d, int screen, const char* line1,
     d.setTextWrap(false);
     d.setTextColor(SSD1306_WHITE);
     if (screen == SCREEN_HEATPUMP) drawOutdoorUnit(d, 46, 2, 1, false);
-    else if (screen == SCREEN_SOLAR) { ScaledCanvas sc = unscaled(d); drawSmallSun(sc, 64, 14, 8); }
+    else if (screen == SCREEN_SOLAR || screen == SCREEN_FLOWER) { ScaledCanvas sc = unscaled(d); drawSmallSun(sc, 64, 14, 8); }
     else drawHouse(d, 64, 6);
     energyText(d, 64, 40, 1, line1, 2);
     energyText(d, 64, 52, 1, line2, 2);

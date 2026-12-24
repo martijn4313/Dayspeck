@@ -12,7 +12,7 @@ and coordinates the row); the others are **Followers** kept in lockstep over loc
 
 ## The spanned screens
 
-Three [screens](screens.md) support multi-device rows:
+Four [screens](screens.md) support multi-device rows:
 
 - **`spanBoth` (*Span: Clock + Weather*):** puts the clock on the left (`1` display for 2–3 devices,
   `2` displays for 4–6 devices) and the next parts of the day on the right.
@@ -21,6 +21,7 @@ Three [screens](screens.md) support multi-device rows:
 - **`spanWeather` (*Span: Weather*):** expands the [picture weather strip](kids.md) to one large
   animated symbol, part-of-day icon and temperature per display, including the hourly time-lapse when a
   part is changeable.
+- **`spanTrain` (*Span: Train*):** a [steam train](lively-screens.md#the-train-spantrain) crossing the row.
 
 ![Four Dayspeck displays showing a spanned 08:45 clock, one digit per display](images/multi-clock.png){ .center }
 

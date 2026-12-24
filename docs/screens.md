@@ -32,6 +32,12 @@ rebuilt or reflashed.
 | `spanClock` | [Spanned clock](multi-device.md) across a multi-device row (or the standard clock on 1 device) |
 | `spanWeather` | [Spanned parts-of-day weather](multi-device.md) symbols across a multi-device row (or the 3-part strip on 1 device) |
 | `spanBoth` | [Spanned clock and weather](multi-device.md) across a multi-device row |
+| `spanTrain` | [A train](lively-screens.md#the-train-spantrain) crossing a multi-device row |
+| `moon` | [Tonight's moon](lively-screens.md#the-moon-moon), and the nights until it is full or new |
+| `sun` | [The path of the sun](lively-screens.md#the-path-of-the-sun-sun) and the daylight left |
+| `rain` | [Rain in the next two hours](lively-screens.md#rain-in-the-next-two-hours-rain), by the quarter |
+| `flower` | [A flower](lively-screens.md#the-solar-flower-flower) that grows with today's solar yield |
+| `aquarium` | [An aquarium](lively-screens.md#the-aquarium-aquarium), fuller when it is warm |
 
 The screens with the village (`ride`, `rideOther` and `village`) have the rain, snow, gusts and autumn
 leaves; the leaves also blow across `weather` and `clothes`.

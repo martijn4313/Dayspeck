@@ -294,7 +294,7 @@ def test_multi_device_card_and_preset(ui_page):
     page.select_option("#screenPreset", "multi")
     taps = page.locator("#tapSlots select").evaluate_all("els => els.map(e => e.value)")
     holds = page.locator("#holdSlots select").evaluate_all("els => els.map(e => e.value)")
-    assert taps == ["spanBoth", "spanClock", "spanWeather"]
+    assert taps == ["spanBoth", "spanClock", "spanWeather", "spanTrain"]
     assert holds == ["ride", "report"]
     expect(page.locator("#kidsCard")).to_be_visible()
 

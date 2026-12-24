@@ -23,6 +23,7 @@
 #include "energy.h"
 #include "multi.h"
 #include "json_io.h"
+#include "scenes.h"
 #include <sys/time.h>
 
 // Display object
@@ -411,8 +412,9 @@ static const DemoScene DEMO_SCENES[] = {
     { SCREEN_RIDE,         5, RIDE_DONT,    -2, 15, 25,  6, WEATHER_SNOW,  73, false, 0, false },   // snow
     { SCREEN_RIDE,         7, RIDE_DONT,     8, 45, 70,  0, WEATHER_WIND,   3, true,  0, false },   // a stormy autumn night
     { SCREEN_VILLAGE,      5, RIDE_CAUTION, 14,  6, 10,  8, WEATHER_RAIN,  51, false, 0, false },   // kids home, drizzle
-    { SCREEN_VILLAGE,      6, RIDE_DONT,    11, 40, 60, 50, WEATHER_RAIN,  63, false, 0, false },   // slanting rain
+    { SCREEN_VILLAGE,      6, RIDE_DONT,    11, 40, 60, 50, WEATHER_RAIN,  95, false, 0, false },   // slanting rain and lightning
     { SCREEN_VILLAGE,      7, RIDE_GOOD,    11, 30, 55,  0, WEATHER_WIND,   2, false, 0, false },   // leaves
+    { SCREEN_VILLAGE,      6, RIDE_GOOD,     6,  8, 12,  0, WEATHER_CLEAR,  1, true,  0, false },   // a calm evening
     { SCREEN_WEATHER,      6, RIDE_GOOD,    11, 30, 55,  0, WEATHER_WIND,   2, false, 0, false },
     { SCREEN_CLOTHES,      5, RIDE_GOOD,    11, 30, 55,  0, WEATHER_WIND,   2, false, 0, false },
     { SCREEN_COUNTDOWN,    4, RIDE_GOOD,    11, 10, 15,  0, WEATHER_CLEAR,  1, false, 1, false },
@@ -423,12 +425,15 @@ static const DemoScene DEMO_SCENES[] = {
     { SCREEN_CAT,          5, RIDE_GOOD,    11, 20, 30,  0, WEATHER_CLEAR,  2, false, 0, false },
     { SCREEN_WEEK,         4, RIDE_GOOD,    11, 20, 30,  0, WEATHER_CLEAR,  2, false, 0, false },
     { SCREEN_CLOCK,        4, RIDE_GOOD,    11, 20, 30,  0, WEATHER_CLEAR,  2, false, 0, false },
+    { SCREEN_MOON,         4, RIDE_GOOD,    11, 20, 30,  0, WEATHER_CLEAR,  2, true,  0, false },
+    { SCREEN_AQUARIUM,     8, RIDE_GOOD,    22, 10, 15,  0, WEATHER_CLEAR,  1, false, 0, false },
     // Spanned scenes shown only when acting as Leader of a multi-device row
     { SCREEN_SPAN_BOTH,    6, RIDE_GOOD,    14, 20, 30,  0, WEATHER_CLEAR,  2, false, 0, false },
     { SCREEN_SPAN_CLOCK,   5, RIDE_GOOD,    14, 20, 30,  0, WEATHER_CLEAR,  2, false, 0, false },
     { SCREEN_SPAN_WEATHER, 6, RIDE_GOOD,    11, 30, 55, 12, WEATHER_RAIN,  63, false, 0, false },
+    { SCREEN_SPAN_TRAIN,  13, RIDE_GOOD,    14, 20, 30,  0, WEATHER_CLEAR,  2, false, 0, false },
 };
-#define DEMO_BASE_COUNT 19
+#define DEMO_BASE_COUNT 22
 #define DEMO_ALL_COUNT  (sizeof(DEMO_SCENES) / sizeof(DEMO_SCENES[0]))
 #define DEMO_HOURS 36
 
@@ -537,8 +542,38 @@ static bool rideShowsTomorrow() {
     return (currentScreen() == SCREEN_RIDE_OTHER) != state.previewActive;
 }
 
+// Tonight's moon; the demo has a moon of its own, and without the clock it stays the plain crescent (-1)
+static float moonNow() {
+    if (demo.active) return 0.35f;
+    return state.timeSynced ? moonPhase((uint32_t)time(nullptr)) : -1.0f;
+}
+
+static int localMinuteNow() {
+    return (int)((time(nullptr) + utcOffsetSeconds) % 86400 / 60);
+}
+
+// What moves in the village: the windows by the clock, smoke from the chimneys when it is cold enough for a fire,
+// the moon's phase and lightning in a thunderstorm
+static void updateVillageLife(const WeatherData& w) {
+    VillageLife& v = villageLife;
+    v.active = true;
+    v.windows = state.isNight ? VILLAGE_WINDOWS : 0;
+    if (!demo.active && state.timeSynced && timezoneKnown()) {
+        SunPath sun = sunPath((long)time(nullptr), (long)sunriseTime, (long)sunsetTime, utcOffsetSeconds);
+        int minute = localMinuteNow();
+        v.windows = (uint8_t)villageWindows(state.isNight, sun.valid && sun.night ? (minute - sun.fromMinute + 1440) % 1440 : -1,
+                                            minute);
+    }
+    v.smoke = w.tempC < VILLAGE_SMOKE_BELOW_C;
+    v.thunder = w.code >= 95;
+    v.moonPhase = moonNow();
+    v.south = configLat < 0;
+    v.frame = millis() / RAIN_FRAME_INTERVAL;
+}
+
 void renderDisplay() {
     WeatherData weather = getCurrentWeather();
+    updateVillageLife(weather);
 
     char rating = rideShowsTomorrow() ? getTomorrowRating() : getTodayRating();
     char badgeType = 0;   // unknown rating: ring only
@@ -714,6 +749,7 @@ static uint8_t activeSpanMode(int screen) {
     if (screen == SCREEN_SPAN_CLOCK) return MULTI_MODE_CLOCK;
     if (screen == SCREEN_SPAN_WEATHER) return MULTI_MODE_WEATHER;
     if (screen == SCREEN_SPAN_BOTH) return MULTI_MODE_BOTH;
+    if (screen == SCREEN_SPAN_TRAIN) return MULTI_MODE_TRAIN;
     return MULTI_MODE_NONE;
 }
 
@@ -871,6 +907,7 @@ void renderKidsVillage() {
     col.precip = o.precip;
     col.umbrella = o.umbrella && kidsUmbrella;
     WeatherData weather = getCurrentWeather();
+    updateVillageLife(weather);
     char tempStr[8];
     snprintf(tempStr, sizeof(tempStr), "%d%c", kidsShownTemp(weather.tempC), weatherUnits == "imperial" ? 'F' : 'C');
     renderKidsVillageView(display, col, count > 0, state.isNight, weather.condition,
@@ -973,7 +1010,46 @@ void renderLuckyCat() {
 }
 
 static bool isEnergyScreen(int screen) {
-    return screen == SCREEN_HEATPUMP || screen == SCREEN_SOLAR || screen == SCREEN_ENERGY;
+    return screen == SCREEN_HEATPUMP || screen == SCREEN_SOLAR || screen == SCREEN_ENERGY || screen == SCREEN_FLOWER;
+}
+
+// The best solar day, kept in a file of its own. Written at most once an hour, and when a new day starts: flash
+// memory wears out.
+static SolarRecord solarRecord = {};
+#define SOLAR_FILE "/solar.dat"
+#define SOLAR_SAVE_MS 3600000UL
+
+// The flower is in a screen list: then the yield is followed in the background too, or a day nobody looked at
+// would count as a bad one
+static bool flowerInUse() {
+    for (int i = 0; i < screensTap.count; i++) if (screensTap.ids[i] == SCREEN_FLOWER) return true;
+    for (int i = 0; i < screensHold.count; i++) if (screensHold.ids[i] == SCREEN_FLOWER) return true;
+    return false;
+}
+
+static void loadSolarRecord() {
+    File f = LittleFS.open(SOLAR_FILE, "r");
+    SolarRecord r;
+    if (f && f.size() == sizeof(r) && f.read((uint8_t*)&r, sizeof(r)) == sizeof(r) && r.best >= 0 && r.today >= 0) solarRecord = r;
+    if (f) f.close();
+}
+
+static void noteSolarYield() {
+    int32_t wh = energyData().pvTodayWh;
+    if (wh == ENERGY_NONE || wh < 0 || !state.timeSynced || !timezoneKnown()) return;
+    static unsigned long lastSaveMs = 0;
+    static int32_t saved = 0;
+    int32_t day = (int32_t)((time(nullptr) + utcOffsetSeconds) / 86400);
+    bool newDay = day != solarRecord.day;
+    solarRecordUpdate(solarRecord, day, wh);
+    if (!newDay && (solarRecord.today <= saved || !intervalPassed(lastSaveMs, SOLAR_SAVE_MS))) return;
+    File f = LittleFS.open(SOLAR_FILE ".tmp", "w");
+    if (!f) return;
+    bool ok = f.write((const uint8_t*)&solarRecord, sizeof(solarRecord)) == sizeof(solarRecord);
+    f.close();
+    if (ok) LittleFS.rename(SOLAR_FILE ".tmp", SOLAR_FILE);
+    lastSaveMs = millis();
+    saved = solarRecord.today;
 }
 
 // The host (and port) of an address, for the "no data from" line: http://192.168.1.20:8080/energy.json
@@ -1005,8 +1081,56 @@ void renderEnergy(int screen) {
     } else if (screen == SCREEN_SOLAR) {
         int hourNow = state.timeSynced && timezoneKnown() ? localHourOf(time(nullptr)) : 23;
         renderSolarView(display, e, hourNow, state.isNight, nl);
+    } else if (screen == SCREEN_FLOWER) {
+        int32_t wh = e.pvTodayWh == ENERGY_NONE ? -1 : e.pvTodayWh;
+        renderFlowerView(display, wh, solarGrowth(solarRecord, wh), solarIsRecord(solarRecord, wh), frame, nl);
     } else {
         renderEnergyFlowView(display, e, frame, nl);
+    }
+}
+
+// The screens that do not need the forecast to show something
+static bool isSceneScreen(int screen) {
+    return screen == SCREEN_MOON || screen == SCREEN_SUN || screen == SCREEN_RAIN || screen == SCREEN_AQUARIUM ||
+           screen == SCREEN_SPAN_TRAIN;
+}
+
+static bool rainFalling = false;   // the rain screen has rain on it: it animates
+
+/**
+ * The moon, the sun's path, the rain of the next two hours, the aquarium and the train
+ */
+static void renderScene(int screen) {
+    bool nl = displayLanguage == "nl";
+    unsigned long frame = millis() / RAIN_FRAME_INTERVAL;
+    float moon = moonNow();
+    if (screen == SCREEN_MOON) {
+        if (moon >= 0) renderMoonView(display, moon, configLat < 0, nl);
+        else renderClock();                             // "waiting for the time"
+    } else if (screen == SCREEN_SUN) {
+        SunPath sun = {};
+        if (state.timeSynced && timezoneKnown()) {
+            sun = sunPath((long)time(nullptr), (long)sunriseTime, (long)sunsetTime, utcOffsetSeconds);
+        }
+        renderSunView(display, sun, moon < 0 ? 0.35f : moon, configLat < 0, nl);
+    } else if (screen == SCREEN_RAIN) {
+        uint8_t quarters[RAIN_QUARTERS];
+        int into = 0;
+        rainFalling = false;
+        if (getRainQuarters(quarters, into)) {
+            for (uint8_t q : quarters) rainFalling |= q >= RAIN_WET;
+            renderRainView(display, quarters, into, frame, nl);
+        } else {
+            renderRainView(display, nullptr, 0, frame, nl);
+        }
+    } else if (screen == SCREEN_AQUARIUM) {
+        WeatherData w = getCurrentWeather();
+        int fish = !state.weatherValid && !demo.active ? 3 : constrain(2 + (int)w.tempC / 8, 2, 5);   // 24 degrees: all five
+        renderAquariumView(display, fish, state.isNight, frame);
+    } else {
+        unsigned long shownSince = demo.active ? demo.sceneStartMs : state.screenEnteredMs;
+        bool leader = multiRole == MULTI_ROLE_LEADER;
+        renderTrainTile(display, leader ? multiLeaderSlot() : 0, leader ? multiLeaderCount() : 1, millis() - shownSince);
     }
 }
 
@@ -1318,6 +1442,8 @@ static void renderFollower() {
         renderSpanBothTile(display, fs.slot, fs.count, tv, t.tm_hour, t.tm_min, t.tm_sec, colon,
                            t.tm_wday, t.tm_mday, t.tm_mon + 1, t.tm_year + 1900, nl,
                            fCols, fIsNow, fAfterSleep, fs.weatherCount, animElapsedMs, fs.timelapseLoopMs);
+    } else if (fs.mode == MULTI_MODE_TRAIN) {
+        renderTrainTile(display, fs.slot, fs.count, animElapsedMs);
     } else {
         renderClockView(display, tv, t.tm_hour, t.tm_min, colon,
                         t.tm_wday, t.tm_mday, t.tm_mon + 1, t.tm_year + 1900, nl);
@@ -1387,6 +1513,8 @@ void render() {
         else renderClock();
     } else if (isEnergyScreen(screen) && !demo.active) {
         renderEnergy(screen);   // its own data: it does not wait for the forecast
+    } else if (isSceneScreen(screen)) {
+        renderScene(screen);
     } else if (!state.weatherValid && !demo.active) {
         const char* line1;
         const char* line2;
@@ -1813,6 +1941,7 @@ void setup() {
     logMessage(("Boot: " + ESP.getResetReason()).c_str());
     Serial.printf_P(PSTR("Reset: %s\n"), ESP.getResetReason().c_str());
     loadConfig();
+    loadSolarRecord();
     baseLat = configLat;
     baseLon = configLon;
 
@@ -1956,8 +2085,10 @@ void loop() {
     // Weather and update checks can block: give the connection details their full display time first.
     if (!bootInfoVisible) {
         handleWeatherFetch();
-        // The energy monitor is read only while one of its screens is on
-        if (!followerSynced && energyFetchIfDue(isEnergyScreen(currentScreen()) && !state.displayOff && !demo.active)) {
+        // The energy monitor is read while one of its screens is on, and now and then for the flower's best day
+        if (!followerSynced && energyFetchIfDue(isEnergyScreen(currentScreen()) && !state.displayOff && !demo.active,
+                                                flowerInUse())) {
+            noteSolarYield();
             state.displayDirty = true;
         }
         otaLoop(intervalPassed(state.lastActivityMs, 60000UL));   // a check pauses the display: not while in use
@@ -1985,6 +2116,16 @@ void loop() {
             lastHour = hour;
             invalidateSpanWeather();
             if (!state.displayOff) state.displayDirty = true;
+        }
+    }
+    // What goes by the minute: the lit windows, the sun's path, the rain screen's "dry in 25 min", the moon
+    static long lastMinute = -1;
+    long minute = (long)(time(nullptr) / 60);
+    if (minute != lastMinute) {
+        lastMinute = minute;
+        if (!state.displayOff && !followerSynced &&
+            (screen == SCREEN_RIDE || screen == SCREEN_RIDE_OTHER || screen == SCREEN_VILLAGE || isSceneScreen(screen))) {
+            state.displayDirty = true;
         }
     }
     // Clock screens redraw every second (blinking colon / seconds tile)
@@ -2020,16 +2161,20 @@ void loop() {
             // Static Identify frame until timeout
         } else if (followerSynced) {
             const MultiState& fs = multiFollowerState();
-            if ((fs.mode == MULTI_MODE_WEATHER || fs.mode == MULTI_MODE_BOTH) && followerWeatherMoving) {
+            if (fs.mode == MULTI_MODE_TRAIN ||
+                ((fs.mode == MULTI_MODE_WEATHER || fs.mode == MULTI_MODE_BOTH) && followerWeatherMoving)) {
                 state.displayDirty = true;
             }
         } else if (reportBlow.active) {
             reportBlow.frame++;
             state.displayDirty = true;
+        } else if (screen == SCREEN_AQUARIUM || screen == SCREEN_SPAN_TRAIN || (screen == SCREEN_RAIN && rainFalling)) {
+            state.displayDirty = true;
         } else if (!state.weatherValid && !demo.active) {
             state.displayDirty = true;   // loading animation
         } else if (screen == SCREEN_RIDE || screen == SCREEN_RIDE_OTHER || screen == SCREEN_VILLAGE) {
             WeatherData weather = getCurrentWeather();
+            if (villageLife.smoke || villageLife.thunder) state.displayDirty = true;
             bool rain = weather.condition == WEATHER_RAIN;
             bool gustsOn = weather.condition == WEATHER_WIND;
             bool leavesOn = leavesBlowing(autumnNow(), weather.condition, weather.windKmh);
