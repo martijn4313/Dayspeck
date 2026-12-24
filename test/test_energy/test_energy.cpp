@@ -2,6 +2,8 @@
 #include <unity.h>
 #include <string.h>
 #include "energyjson.h"
+#include "config_policy.h"
+#include <stdlib.h>
 
 void setUp() {}
 void tearDown() {}
@@ -70,10 +72,31 @@ static void test_hours_are_clamped() {
     TEST_ASSERT_EQUAL(0, e.pvHourWh[3]);
 }
 
+// A failed read of config.json: only a damaged file may be replaced
+struct NoMemory : ArduinoJson::Allocator {
+    void* allocate(size_t) override { return nullptr; }
+    void  deallocate(void*) override {}
+    void* reallocate(void*, size_t) override { return nullptr; }
+};
+
+static void test_config_is_only_replaced_when_damaged() {
+    const char* good = R"({"wifi": {"ssid": "HomeNet", "password": "secret-pw"}, "lat": 52.37})";
+    NoMemory none;
+    JsonDocument starved(&none), doc;
+    DeserializationError error = deserializeJson(starved, good);
+    TEST_ASSERT_TRUE(error);
+    TEST_ASSERT_FALSE(configFileCorrupt(error));                              // out of memory: the file is fine
+    TEST_ASSERT_TRUE(configFileCorrupt(deserializeJson(doc, "")));            // an empty file
+    TEST_ASSERT_TRUE(configFileCorrupt(deserializeJson(doc, "{\"wifi\": {"))); // cut off
+    TEST_ASSERT_TRUE(configFileCorrupt(deserializeJson(doc, "{nonsense!")));
+    TEST_ASSERT_FALSE(configFileCorrupt(deserializeJson(doc, good)));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_full_document);
     RUN_TEST(test_missing_and_odd_fields);
     RUN_TEST(test_hours_are_clamped);
+    RUN_TEST(test_config_is_only_replaced_when_damaged);
     return UNITY_END();
 }

@@ -359,7 +359,7 @@ static void assertTextRow(const char* text, int y) {
 }
 
 static void bootInfo() {
-    renderConnectedInfoView(d, "dayspeck-a1b2.local", "moto1a2b3c", "Utrecht");
+    renderConnectedInfoView(d, "dayspeck-a1b2.local", "k7mw3hqx9c", "Utrecht");
     assertTextRow("dayspeck-a1b2.local", 8);
     assertTextRow("Loc: Utrecht", 56);
     frame("boot-info", 0);

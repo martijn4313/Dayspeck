@@ -24,6 +24,7 @@
 #include "energy.h"
 #include "multi.h"
 #include "json_io.h"
+#include "config_policy.h"
 #include <StreamDev.h>
 #include <stdlib.h>
 #include <vector>
@@ -150,20 +151,26 @@ static bool argFloat(const char* name, float lo, float hi, float& out) {
     String v = server.arg(name);
     v.trim();
     if (v.length() == 0) return false;
-    char* end = nullptr;
-    double d = strtod(v.c_str(), &end);
-    if (end == v.c_str() || *end != '\0' || isnan(d) || d < lo || d > hi) return false;
-    out = (float)d;
+    float f;
+    if (!parseDecimal(v.c_str(), f) || f < lo || f > hi) return false;
+    out = f;
     return true;
 }
 
 // Read-modify-write config.json. Writes to a temp file first so that power loss during the
 // save cannot leave a truncated config (loadConfig() recovers config.tmp if needed).
-static __attribute__((noinline)) void beginConfigUpdate(JsonDocument& doc) {
+// False when the current settings could not be read for another reason than a damaged file (not enough
+// memory): saving then would lose everything but the change.
+static __attribute__((noinline)) bool beginConfigUpdate(JsonDocument& doc) {
     File file = LittleFS.open("/config.json", "r");
-    if (file) {
+    if (!file) return !LittleFS.exists("/config.json");
+    {
         DeserializationError err = parseJsonStream(doc, file);
         file.close();
+        if (err && !configFileCorrupt(err)) {
+            logMessage("config.json not saved: not enough memory");
+            return false;
+        }
         if (err) {
             // Keep the broken file for recovery instead of silently destroying it
             doc.clear();
@@ -172,17 +179,25 @@ static __attribute__((noinline)) void beginConfigUpdate(JsonDocument& doc) {
             logMessage("config.json unreadable, saved as config.bad");
         }
     }
+    return true;
 }
 
 static __attribute__((noinline)) bool finishConfigUpdate(JsonDocument& doc) {
     doc["version"] = CONFIG_VERSION;
     String json;
-    size_t written = formatJsonText(doc, json);
+    // Only a complete document may replace the settings: all of it in memory, and all of it as text (the String
+    // is shorter than what was formatted when it could not grow)
+    size_t length = formatJsonText(doc, json);
+    if (doc.overflowed() || length == 0 || json.length() != length) return false;
     File out = LittleFS.open("/config.tmp", "w");
     if (!out) return false;
-    if (written > 0) written = out.write((const uint8_t*)json.c_str(), json.length());
+    size_t written = out.write((const uint8_t*)json.c_str(), length);
     out.close();
-    if (written == 0) {
+    // A full filesystem can show only when the file is closed: check what is really there
+    File check = LittleFS.open("/config.tmp", "r");
+    size_t stored = check ? check.size() : 0;
+    check.close();
+    if (written != length || stored != length) {
         LittleFS.remove("/config.tmp");
         return false;
     }
@@ -193,7 +208,7 @@ static __attribute__((noinline)) bool finishConfigUpdate(JsonDocument& doc) {
 template <typename Fn>
 static bool updateConfig(Fn&& mutate) {
     JsonDocument doc;
-    beginConfigUpdate(doc);
+    if (!beginConfigUpdate(doc)) return false;
     mutate(doc);
     return finishConfigUpdate(doc);
 }
@@ -688,9 +703,8 @@ static void handleApiLocation() {
     locationName = name;
     manualLocation = true;
     state.fetchNow = true;
-    char coords[32];
-    snprintf(coords, sizeof(coords), "%.2f, %.2f", lat, lon);
-    sendMessage(200, "Location set to " + (name.length() ? name + " (" + coords + ")" : String(coords)));
+    String coords = String(lat, 2) + ", " + String(lon, 2);
+    sendMessage(200, "Location set to " + (name.length() ? name + " (" + coords + ")" : coords));
 }
 
 static void handleApiWifiScan() {
@@ -1039,6 +1053,7 @@ static void handleApiPassword() {
     bool saved = updateConfig([&](JsonDocument& doc) {
         JsonObject a = ensureObj(doc, "auth");
         a["password"] = newPassword;
+        a.remove("defaultPassword");
     });
     if (!saved) {
         sendMessage(500, "Could not save configuration");
@@ -1048,6 +1063,10 @@ static void handleApiPassword() {
     adminPassword = newPassword;
     rebootAtMs = (millis() + 1500) | 1;
     sendMessage(200, "Password changed. The device restarts now; sign in again with the new password.");
+}
+
+bool saveDefaultPassword(const String& password) {
+    return updateConfig([&](JsonDocument& doc) { ensureObj(doc, "auth")["defaultPassword"] = password; });
 }
 
 bool saveHostname(const String& name) {

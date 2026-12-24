@@ -925,6 +925,31 @@ bool isNewerVersion(const char* candidate, const char* current) {
     return false;
 }
 
+bool parseDecimal(const char* text, float& out) {
+    if (text == nullptr) return false;
+    bool negative = *text == '-';
+    if (*text == '-' || *text == '+') text++;
+    int32_t digits = 0, divisor = 1;
+    bool any = false, point = false;
+    for (; *text; text++) {
+        if (*text == '.' && !point) {
+            point = true;
+            continue;
+        }
+        if (*text < '0' || *text > '9') return false;
+        any = true;
+        if (digits >= 100000000) {           // nine digits: more than a float holds
+            if (!point) return false;
+            continue;
+        }
+        digits = digits * 10 + (*text - '0');
+        if (point) divisor *= 10;
+    }
+    if (!any) return false;
+    out = (float)((negative ? -(double)digits : (double)digits) / divisor);
+    return true;
+}
+
 static int hexDigit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;

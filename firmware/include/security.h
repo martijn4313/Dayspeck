@@ -13,10 +13,16 @@
 // Password chosen by the user (config.json "auth.password"); empty = use the device default
 extern String adminPassword;
 
-// Default password derived from the chip ID, e.g. "moto1a2b3c". Shown on the OLED while the
-// setup access point is active. Not secret against someone who knows the device's MAC address:
-// change it from the web UI.
-String deviceDefaultPassword();
+// This device's own default password (config.json "auth.defaultPassword"): random, made on the first boot
+// without one. Shown on the OLED with the setup access point and for a few seconds after connecting.
+extern String defaultPassword;
+
+// A new random default password: 10 characters that are easy to tell apart on the OLED
+String randomPassword();
+
+// The default password of older firmware, "moto" and the chip ID: everyone nearby can work it out from the MAC
+// address. Only for the OTA bridge, which may find the settings of such a firmware.
+String legacyDefaultPassword();
 
 // Password currently in force: adminPassword, or the device default when unset
 String effectivePassword();

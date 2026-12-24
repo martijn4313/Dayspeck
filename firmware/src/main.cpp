@@ -44,6 +44,7 @@ float configLon = -0.1278;
 bool manualConfigPresent = false;   // config.json defines a location
 bool manualLocation = false;        // user picked a location in the web UI
 bool ssidBasedLocation = false;
+static float baseLat, baseLon;      // the location without a network of its own (config.json, or the default)
 
 // Display options (loaded from config.json)
 int  previewHr = DEFAULT_PREVIEW_HR;
@@ -170,6 +171,11 @@ void loadConfig() {
         cfgStr(auth, "password", pw);
         if (pw.length() >= PASSWORD_MIN_LEN && pw.length() <= PASSWORD_MAX_LEN) {
             adminPassword = pw;
+        }
+        String dflt;
+        cfgStr(auth, "defaultPassword", dflt);
+        if (dflt.length() >= PASSWORD_MIN_LEN && dflt.length() <= PASSWORD_MAX_LEN) {
+            defaultPassword = dflt;
         }
     }
 
@@ -543,9 +549,9 @@ void renderDisplay() {
     // Temperature (the API is always metric; convert for display)
     char tempStr[8];
     if (weatherUnits == "imperial") {
-        snprintf(tempStr, sizeof(tempStr), "%.0fF", weather.tempC * 9.0f / 5.0f + 32.0f);
+        snprintf(tempStr, sizeof(tempStr), "%dF", (int)lroundf(weather.tempC * 9.0f / 5.0f + 32.0f));
     } else {
-        snprintf(tempStr, sizeof(tempStr), "%.0fC", weather.tempC);
+        snprintf(tempStr, sizeof(tempStr), "%dC", (int)lroundf(weather.tempC));   // whole: never "-0C"
     }
 
     renderPrimaryView(display, badgeType, state.isNight, weather.condition,
@@ -1575,6 +1581,8 @@ void onWifiConnected() {
     if (!manualLocation) {
         String currentSsid = WiFi.SSID();
         ssidBasedLocation = false;
+        configLat = baseLat;   // not the location of the network it was on before
+        configLon = baseLon;
         for (const auto& loc : ssidLocations) {
             if (loc.ssid == currentSsid) {
                 configLat = loc.lat;
@@ -1805,6 +1813,8 @@ void setup() {
     logMessage(("Boot: " + ESP.getResetReason()).c_str());
     Serial.printf_P(PSTR("Reset: %s\n"), ESP.getResetReason().c_str());
     loadConfig();
+    baseLat = configLat;
+    baseLon = configLon;
 
     // Initialize I2C with ESP01 pins; fast mode so a frame flush fits the animation budget
     Wire.begin(OLED_SDA, OLED_SCL);
@@ -1817,6 +1827,13 @@ void setup() {
         snprintf(name, sizeof(name), "dayspeck-%04x", (unsigned int)((ESP.random() ^ micros()) & 0xFFFF));
         deviceName = name;
         saveHostname(deviceName);
+    }
+
+    // The same for the default password: random, so nobody can work it out from the MAC address. (Older firmware
+    // did use the chip ID: a device that still had that default gets a new one, shown on the display.)
+    if (adminPassword.length() == 0 && defaultPassword.length() == 0) {
+        defaultPassword = randomPassword();
+        if (!saveDefaultPassword(defaultPassword)) logMessage("Default password not saved, it changes with a restart");
     }
 
     if (multiRole == MULTI_ROLE_LEADER) {

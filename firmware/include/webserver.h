@@ -14,6 +14,7 @@ String webOtaPath();
 void handleWebServer();
 // Store the device's network name in config.json (key "hostname"); false when it could not be saved
 bool saveHostname(const String& name);
+bool saveDefaultPassword(const String& password);   // config.json auth.defaultPassword
 
 extern ESP8266WebServer server;
 
